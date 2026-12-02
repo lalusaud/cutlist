@@ -1,8 +1,11 @@
 node_modules/
 .DS_Store
 
-# Local data stays on this Mac, except the style JSON files
+# Local data stays on this Mac, except the styles and their preview videos
 data/*
 !data/styles/
 data/styles/*
 !data/styles/*.json
+!data/styles/media/
+data/styles/media/*
+!data/styles/media/*.webm
