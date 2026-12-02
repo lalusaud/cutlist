@@ -1,0 +1,1152 @@
+import { icon, hydrateIcons } from './icons.js';
+
+// Cutlist — single-page front end (no build step).
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const view = $('#view');
+
+const esc = (v) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+let toastTimer;
+function toast(msg, kind = 'ok') {
+  const el = $('#toast');
+  el.innerHTML = `${icon(kind === 'err' ? 'alert' : 'check')}<span></span>`;
+  el.querySelector('span').textContent = msg;
+  el.className = `show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.className = ''), 2800);
+}
+
+const timeAgo = (iso) => {
+  const s = (Date.now() - new Date(iso.replace(' ', 'T') + 'Z')) / 1000;
+  if (s < 60) return 'just now';
+  const units = [[60, 'minute'], [3600, 'hour'], [86400, 'day'], [604800, 'week'], [2629800, 'month'], [31557600, 'year']];
+  let [div, name] = units[0];
+  for (const u of units) if (s >= u[0]) [div, name] = u;
+  const n = Math.floor(s / div);
+  return `${n} ${name}${n > 1 ? 's' : ''} ago`;
+};
+
+const STATUS_CLASS = { Idea: 's-idea', Scripting: 's-script', Filming: 's-film', Editing: 's-edit', Published: 's-pub' };
+const statusPill = (s) => `<span class="status ${STATUS_CLASS[s] || ''}">${esc(s)}</span>`;
+const tagChip = (t) => `<span class="chip" style="--c:${esc(t.color)}">${esc(t.name)}</span>`;
+const styleChip = (s) =>
+  `<button type="button" class="chip style-chip" data-preview-style="${s.id}" title="Preview style">
+     ${icon('play')}${esc(s.name)}${s.format === 'short' ? ' <small>Short</small>' : ''}</button>`;
+
+function swatches(theme) {
+  const colors = theme && typeof theme.colors === 'object' && theme.colors ? Object.values(theme.colors) : [];
+  const hex = colors.filter((c) => typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c)).slice(0, 6);
+  return hex.length ? `<span class="swatches">${hex.map((c) => `<i style="background:${c}"></i>`).join('')}</span>` : '';
+}
+
+function videoPlayer(url, { autoplay = false, controls = true } = {}) {
+  if (!url) return `<div class="no-preview"><svg viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v2.5l4-2.5v10l-4-2.5V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/></svg>No preview video</div>`;
+  return `<video src="${esc(url)}" ${controls ? 'controls' : ''} ${autoplay ? 'autoplay' : ''} muted loop playsinline preload="metadata"></video>`;
+}
+
+// ---------- shared data ----------
+
+let STATUSES = [];
+let TAGS = [];
+let STYLES = [];
+let TEMPLATES = [];
+let SETTINGS = {};
+async function loadLookups() {
+  [STATUSES, TAGS, STYLES, SETTINGS] = await Promise.all([api('/statuses'), api('/tags'), api('/styles'), api('/settings')]);
+}
+
+// ---------- router ----------
+
+const routes = {
+  dashboard: renderDashboard,
+  videos: renderVideos,
+  video: renderVideoDetail,
+  settings: renderSettings,
+  calendar: renderCalendar,
+};
+
+let lastPath = null;
+async function router() {
+  const [, page = 'dashboard', id] = location.hash.split('?')[0].split('/');
+  const key = page === 'videos' && id ? 'video' : page;
+  const render = routes[key] || renderDashboard;
+  document.querySelectorAll('[data-nav]').forEach((a) =>
+    a.classList.toggle('active', a.dataset.nav === (key === 'video' ? 'videos' : page)));
+  const path = location.hash.split('?')[0];
+  const newPage = path !== lastPath;
+  lastPath = path;
+  try {
+    await loadLookups();
+    await render(id);
+    if (newPage) {
+      view.scrollTop = 0;
+      view.classList.remove('enter');
+      void view.offsetWidth; // restart the animation
+      view.classList.add('enter');
+    }
+  } catch (e) {
+    view.innerHTML = `<div class="empty"><h2>Something went wrong</h2><p>${esc(e.message)}</p></div>`;
+  }
+}
+window.addEventListener('hashchange', router);
+hydrateIcons();
+
+// ---------- dashboard ----------
+
+async function renderDashboard() {
+  const d = await api('/dashboard');
+  const inProgress = ['Scripting', 'Filming', 'Editing'].reduce((n, s) => n + (d.byStatus[s] || 0), 0);
+  const maxTag = Math.max(1, ...d.byTag.map((t) => t.count));
+  const maxStyle = Math.max(1, ...d.byStyle.map((s) => s.count));
+
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Dashboard</h1><p class="sub">Where every video on the channel stands.</p></div>
+      <button class="btn primary" data-new-video>${icon('plus')}New video</button>
+    </header>
+
+    <section class="stats">
+      <div class="stat"><span class="stat-ic">${icon('layers')}</span><span>Total videos</span><strong>${d.total}</strong></div>
+      <div class="stat"><span class="stat-ic s-film">${icon('loader')}</span><span>In progress</span><strong>${inProgress}</strong></div>
+      <div class="stat"><span class="stat-ic s-pub">${icon('checkCircle')}</span><span>Published</span><strong>${d.byStatus.Published || 0}</strong></div>
+      <div class="stat"><span class="stat-ic s-edit">${icon('brief')}</span><span>Need a brief</span><strong>${d.needsBrief}</strong></div>
+    </section>
+
+    ${scheduleCard(d.schedule)}
+
+    ${d.needShorts.videos.length ? `<section class="card">
+      <div class="card-head"><h2>${icon('scissors')}Videos that need Shorts</h2><span class="muted small">Target: ${d.needShorts.target} per video · <a href="#/settings">change</a></span></div>
+      <ul class="sched-list">
+        ${d.needShorts.videos.slice(0, 6).map((v) => `<li><a href="#/videos/${v.id}">
+          <span class="un-title">${esc(v.title)}</span>
+          ${statusPill(v.status)}
+          <span class="muted nowrap">${v.shorts_count}/${d.needShorts.target} Shorts</span></a></li>`).join('')}
+      </ul>
+      ${d.needShorts.videos.length > 6 ? `<p class="muted small">+${d.needShorts.videos.length - 6} more</p>` : ''}
+    </section>` : ''}
+
+    ${d.upNext.length ? `<section class="card">
+      <h2>${icon('zap')}Up next</h2>
+      <ul class="up-next">
+        ${d.upNext.map((u) => `
+          <li><a href="#/videos/${u.id}">
+            ${statusPill(u.status)}
+            <span class="un-title">${esc(u.title)}</span>
+            <span class="un-todo ${u.brief_complete ? '' : 'warn'}">${esc(u.todo)}${u.open > 1 ? ` <span class="muted">+${u.open - 1} more</span>` : ''}</span>
+          </a></li>`).join('')}
+      </ul>
+    </section>` : ''}
+
+    <section class="card">
+      <h2>${icon('activity')}Pipeline</h2>
+      <div class="pipeline">
+        ${STATUSES.map((s) => `
+          <a class="stage ${STATUS_CLASS[s]}" href="#/videos?status=${encodeURIComponent(s)}">
+            <strong>${d.byStatus[s] || 0}</strong><span>${esc(s)}</span>
+          </a>`).join('')}
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>${icon('tag')}Videos by tag</h2>
+        ${d.byTag.length ? `<ul class="bars">
+          ${d.byTag.map((t) => `
+            <li><a href="#/videos?tag=${t.id}">
+              <span class="bar-label">${tagChip(t)}</span>
+              <span class="bar"><i style="width:${(t.count / maxTag) * 100}%;background:${esc(t.color)}"></i></span>
+              <span class="bar-n">${t.count}</span></a></li>`).join('')}
+          ${d.untagged ? `<li class="muted"><span class="bar-label">Untagged</span><span class="bar"></span><span class="bar-n">${d.untagged}</span></li>` : ''}
+        </ul>` : `<p class="muted">No tags yet — <a href="#/settings">create some in Settings</a>.</p>`}
+      </section>
+
+      <section class="card">
+        <h2>${icon('palette')}Videos by style</h2>
+        ${d.byStyle.length ? `<ul class="bars">
+          ${groupStyles(d.byStyle).filter((grp) => grp.items.length).map((grp) => `
+            <li class="bars-group">${grp.label}</li>
+            ${grp.items.map((s) => `
+            <li><a href="#/videos?style=${s.id}">
+              <span class="bar-label">${esc(s.name)}</span>
+              <span class="bar"><i style="width:${(s.count / maxStyle) * 100}%"></i></span>
+              <span class="bar-n">${s.count}</span></a></li>`).join('')}`).join('')}
+        </ul>` : `<p class="muted">No styles yet — <a href="#/settings">add one in Settings</a>.</p>`}
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head"><h2>${icon('clock')}Recently updated</h2><a href="#/videos">All videos ${icon('arrowRight')}</a></div>
+      ${d.recent.length ? videoTable(d.recent, { compact: true })
+        : `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>No videos yet.</p><button class="btn primary" data-new-video>${icon('plus')}Create your first video</button></div>`}
+    </section>`;
+}
+
+function scheduleCard(sc) {
+  const { planned, target, upcoming, overdue } = sc;
+  const gap = (have, want) => Math.max(0, want - have);
+  const warnings = [];
+  if (!upcoming.length) warnings.push('Nothing is scheduled for the next 14 days.');
+  else {
+    if (gap(planned.long, target.long)) warnings.push(`${gap(planned.long, target.long)} more video${gap(planned.long, target.long) === 1 ? '' : 's'} needed to hit your goal.`);
+    if (gap(planned.shorts, target.shorts)) warnings.push(`${gap(planned.shorts, target.shorts)} more Short${gap(planned.shorts, target.shorts) === 1 ? '' : 's'} needed to hit your goal.`);
+  }
+  if (overdue.length) warnings.push(`${overdue.length} video${overdue.length === 1 ? ' is' : 's are'} past the publish date.`);
+  const meter = (label, have, want) => `
+    <div class="meter">
+      <div class="meter-top"><span>${label}</span><strong>${have}<span class="muted">/${want}</span></strong></div>
+      <div class="bar"><i style="width:${want ? Math.min(100, (have / want) * 100) : 0}%;background:${have >= want ? '#10b981' : '#f59e0b'}"></i></div>
+    </div>`;
+  const row = (v) => `<li><a href="#/videos/${v.id}">
+      <span class="pub-date ${v.overdue ? 'late' : ''}">${fmtDate(v.publish_date)}</span>
+      <span class="un-title">${esc(v.title)}</span>${shortBadge(v)}${statusPill(v.status)}</a></li>`;
+  return `<section class="card">
+    <div class="card-head"><h2>${icon('calendar')}Next 14 days</h2><a href="#/calendar">Open calendar ${icon('arrowRight')}</a></div>
+    <div class="sched-grid">
+      <div class="meters">
+        ${meter('Videos', planned.long, target.long)}
+        ${meter('Shorts', planned.shorts, target.shorts)}
+        ${sc.unscheduled ? `<p class="muted small">${sc.unscheduled} unpublished video${sc.unscheduled === 1 ? ' has' : 's have'} no date yet.</p>` : ''}
+      </div>
+      <div>
+        ${warnings.length ? `<ul class="sched-warn">${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p class="sched-ok">On track for the next two weeks.</p>'}
+        ${overdue.length || upcoming.length ? `<ul class="sched-list">${[...overdue, ...upcoming].slice(0, 8).map(row).join('')}</ul>` : ''}
+      </div>
+    </div>
+  </section>`;
+}
+
+// ---------- videos list ----------
+
+function videoTable(videos, { compact = false } = {}) {
+  return `<table class="videos">
+    <thead><tr><th>Title</th><th>Status</th><th>Publish</th><th>Prep</th><th>Tags</th><th>Styles</th>${compact ? '<th>Updated</th>' : '<th>Resources</th><th></th>'}</tr></thead>
+    <tbody>
+      ${videos.map((v) => `
+        <tr>
+          <td><a class="title-link" href="#/videos/${v.id}">${esc(v.title)}</a>${linkSub(v)}</td>
+          <td>${statusPill(v.status)}</td>
+          <td class="nowrap">${publishBadge(v)}</td>
+          <td>${prepCell(v)}</td>
+          <td><div class="chips">${v.tags.map(tagChip).join('') || '<span class="muted">—</span>'}</div></td>
+          <td><div class="chips">${v.styles.map(styleChip).join('') || '<span class="muted">—</span>'}</div></td>
+          ${compact ? `<td class="muted nowrap">${timeAgo(v.updated_at)}</td>` : `
+          <td>${folderCell(v)}</td>
+          <td class="row-actions">
+            <button class="icon-action" data-edit-video="${v.id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
+            <button class="icon-action danger" data-delete-video="${v.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
+          </td>`}
+        </tr>`).join('')}
+    </tbody>
+  </table>`;
+}
+
+function linkSub(v) {
+  if (v.is_short) {
+    return v.parent
+      ? `<div class="link-sub">→ <a href="#/videos/${v.parent.id}">${esc(v.parent.title)}</a>${v.link_warning ? ` <span class="warn" title="${esc(v.link_warning)}">⚠</span>` : ''}</div>`
+      : '<div class="link-sub warn">Not linked to a video</div>';
+  }
+  return v.shorts_count ? `<div class="link-sub">${v.shorts_count} Short${v.shorts_count === 1 ? '' : 's'}</div>` : '';
+}
+
+function prepCell(v) {
+  const p = v.checklist_progress;
+  const brief = v.brief_complete
+    ? '<span class="prep ok" title="Brief is ready">Brief ✓</span>'
+    : '<span class="prep warn" title="Brief needs an audience and a hook">Brief ✗</span>';
+  const stage = p.stage_total
+    ? `<span class="prep ${p.stage_done === p.stage_total ? 'ok' : ''}" title="Checklist for the ${esc(v.status)} stage">${p.stage_done}/${p.stage_total}</span>`
+    : '';
+  return `<div class="prep-cell">${brief}${stage}</div>`;
+}
+
+function folderCell(v) {
+  if (!v.resources_path) return '<span class="muted">—</span>';
+  return `<button class="folder ${v.folder_exists ? '' : 'missing'}" data-open-folder="${v.id}"
+            title="${v.folder_exists ? 'Open in Finder' : 'Folder not found on this computer'}">
+    ${icon('folder')}
+    <span>${esc(v.resources_path)}</span></button>`;
+}
+
+function filtersFromHash() {
+  const q = location.hash.split('?')[1] || '';
+  return Object.fromEntries(new URLSearchParams(q));
+}
+
+async function renderVideos() {
+  const f = filtersFromHash();
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Videos</h1><p class="sub">Every video project, its files, tags and styles.</p></div>
+      <button class="btn primary" data-new-video>${icon('plus')}New video</button>
+    </header>
+    <form class="filters" id="filters">
+      <input type="search" name="q" placeholder="Search title or folder…" value="${esc(f.q)}" />
+      <select name="status"><option value="">All statuses</option>
+        ${STATUSES.map((s) => `<option ${f.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+      <select name="tag"><option value="">All tags</option>
+        ${TAGS.map((t) => `<option value="${t.id}" ${String(t.id) === f.tag ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+      <select name="style"><option value="">All styles</option>
+        ${groupStyles(STYLES).filter((grp) => grp.items.length).map((grp) => `<optgroup label="${grp.label}">
+          ${grp.items.map((s) => `<option value="${s.id}" ${String(s.id) === f.style ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+    </form>
+    <section class="card flush" id="video-list"></section>`;
+
+  const form = $('#filters');
+  let t;
+  const apply = () => {
+    const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
+    history.replaceState(null, '', `#/videos${params.size ? '?' + params : ''}`);
+    loadVideoList(params);
+  };
+  form.addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(apply, e.target.type === 'search' ? 200 : 0); });
+  form.addEventListener('submit', (e) => e.preventDefault());
+  await loadVideoList(new URLSearchParams(Object.entries(f).filter(([, v]) => v)));
+}
+
+async function loadVideoList(params) {
+  const videos = await api(`/videos?${params}`);
+  const list = $('#video-list');
+  if (!list) return;
+  const filtered = [...params.keys()].length > 0;
+  list.innerHTML = videos.length
+    ? videoTable(videos)
+    : `<div class="empty">${icon(filtered ? 'search' : 'sparkles', 'empty-ic')}<p>${filtered ? 'No videos match these filters.' : 'No videos yet.'}</p>
+       ${filtered ? '' : `<button class="btn primary" data-new-video>${icon('plus')}Create your first video</button>`}</div>`;
+}
+
+// ---------- video detail ----------
+
+async function renderVideoDetail(id) {
+  const v = await api(`/videos/${id}`);
+  const styles = v.styles.map((s) => STYLES.find((x) => x.id === s.id)).filter(Boolean);
+  view.innerHTML = `
+    <a class="back" href="#/videos">${icon('chevronLeft')}Videos</a>
+    <header class="page-head">
+      <div>
+        <h1>${esc(v.title)}</h1>
+        <p class="sub">
+          ${v.publish_date
+            ? `<span class="pub-line ${v.overdue ? 'late' : v.status === 'Published' ? 'ok' : ''}">${v.status === 'Published' ? 'Published' : v.overdue ? 'Was due' : 'Publishing'} ${fmtDate(v.publish_date, { weekday: 'long', day: 'numeric', month: 'long' })}${v.status === 'Published' ? '' : ` · ${relDay(v.publish_date)}`}</span>`
+            : `<button class="link" data-edit-video="${v.id}">Set a publish date</button>`}
+          <span class="muted">· Created ${timeAgo(v.created_at)} · updated ${timeAgo(v.updated_at)}</span></p>
+        ${v.is_short ? `<p class="sub link-line">${v.parent
+          ? `Promotes <a href="#/videos/${v.parent.id}">${esc(v.parent.title)}</a> ${statusPill(v.parent.status)}${v.link_warning ? ` <span class="warn">⚠ ${esc(v.link_warning)}</span>` : ''}`
+          : `<span class="warn">Not linked to a full-length video.</span> <button class="link" data-edit-video="${v.id}">Link it</button>`}</p>` : ''}
+      </div>
+      <div class="head-actions">
+        <button class="btn ghost" data-edit-video="${v.id}">${icon('edit')}Edit</button>
+        <button class="btn ghost danger" data-delete-video="${v.id}">${icon('trash')}Delete</button>
+      </div>
+    </header>
+
+    <nav class="stage-bar" aria-label="Stage">
+      ${STATUSES.map((st, i) => {
+        const cur = STATUSES.indexOf(v.status);
+        const locked = !v.brief_complete && st !== 'Idea';
+        return `<button class="stage-step ${STATUS_CLASS[st]} ${i < cur ? 'past' : ''} ${i === cur ? 'current' : ''}"
+          data-set-status="${esc(st)}" ${i === cur ? 'aria-current="step" disabled' : ''}
+          title="${locked ? 'Write the brief first (who it is for and the hook)' : `Move to ${esc(st)}`}">
+          <span class="dot"></span>${esc(st)}${locked && i > cur ? ' <span class="lock" aria-hidden="true">🔒</span>' : ''}</button>`;
+      }).join('')}
+    </nav>
+
+    <div class="detail-grid">
+      ${briefCard(v)}
+      ${checklistCard(v)}
+    </div>
+
+    ${v.is_short ? '' : shortsCard(v)}
+
+    <section class="card">
+      <h2>${icon('folder')}Resources</h2>
+      ${v.resources_path ? `
+        <div class="resource-row">
+          <code>${esc(v.resources_path)}</code>
+          ${v.folder_exists
+            ? `<button class="btn primary sm" data-open-folder="${v.id}">${icon('folder')}Open folder</button>`
+            : `<span class="warn">Folder not found on this computer</span>`}
+        </div>` : '<p class="muted">No resources folder set.</p>'}
+    </section>
+
+    <section class="card">
+      <h2>${icon('tag')}Tags</h2>
+      <div class="chips">${v.tags.map(tagChip).join('') || '<span class="muted">No tags.</span>'}</div>
+    </section>
+
+    <section class="card">
+      <h2>${icon('palette')}Styles</h2>
+      ${styles.length ? `<div class="style-grid">${styles.map((s) => styleCard(s, { manage: false })).join('')}</div>`
+        : `<p class="muted">No styles applied. <button class="link" data-edit-video="${v.id}">Add a style</button></p>`}
+    </section>`;
+  bindVideoDetail(v);
+}
+
+// ---------- Shorts from a video ----------
+
+function shortsCard(v) {
+  const target = SETTINGS.shorts_per_video || 0;
+  return `<section class="card">
+    <div class="card-head">
+      <h2>${icon('scissors')}Shorts from this video <span class="count">${v.shorts.length}${target ? `/${target}` : ''}</span></h2>
+      ${SETTINGS.shorts_tag_id ? `<button class="btn primary sm" data-new-short-for="${v.id}">${icon('plus')}New Short from this video</button>` : ''}
+    </div>
+    ${v.shorts.length ? `<ul class="shorts-list">${v.shorts.map((s) => `
+      <li><a href="#/videos/${s.id}">
+        <span class="short-badge">S</span>
+        <span class="un-title">${esc(s.title)}</span>
+        ${statusPill(s.status)}
+        <span class="nowrap">${publishBadge(s)}</span>
+        ${s.link_warning ? `<span class="warn" title="${esc(s.link_warning)}">⚠ goes out first</span>` : ''}
+      </a></li>`).join('')}</ul>`
+      : `<p class="muted">${SETTINGS.shorts_tag_id
+          ? 'No Shorts linked yet. Cut a few from this video to send viewers here.'
+          : 'Pick which tag marks a Short in <a href="#/settings">Settings → Posting goal</a> to link Shorts.'}</p>`}
+  </section>`;
+}
+
+// ---------- brief ----------
+
+const BRIEF_UI = [
+  ['audience', 'Who is it for?', 'input', 'e.g. Mac developers who want to run models offline', true],
+  ['hook', 'Hook / promise', 'textarea', 'The one line that makes them stay: the claim, question or result you open with', true],
+  ['keywords', 'Search keywords', 'input', 'Comma separated, e.g. local llm, ollama mac, qwen coding'],
+  ['title_options', 'Title options', 'textarea', 'One per line. Pick the final one before publishing.'],
+  ['thumbnail', 'Thumbnail idea', 'textarea', 'What is on it: face, object, 2–4 words of text'],
+  ['cta', 'Call to action', 'input', 'e.g. Watch the setup guide next'],
+  ['notes', 'Notes', 'textarea', 'Anything else: sources, sponsors, links'],
+];
+
+function briefCard(v) {
+  const b = v.brief;
+  const titles = b.title_options.split('\n').map((t) => t.trim()).filter(Boolean);
+  const keywords = b.keywords.split(',').map((k) => k.trim()).filter(Boolean);
+  return `<section class="card brief-card">
+    <div class="card-head">
+      <h2>${icon('brief')}Brief</h2>
+      ${v.brief_complete ? '<span class="badge ok">Ready</span>' : '<span class="badge warn">Needs audience &amp; hook</span>'}
+    </div>
+    <form id="brief-form" data-video="${v.id}" class="brief-form">
+      ${BRIEF_UI.map(([key, label, type, ph, req]) => `
+        <label class="${key === 'notes' || key === 'thumbnail' ? 'half' : ''}">
+          <span>${label}${req ? ' <em>required</em>' : ''}</span>
+          ${type === 'input'
+            ? `<input name="${key}" value="${esc(b[key])}" placeholder="${esc(ph)}" autocomplete="off" />`
+            : `<textarea name="${key}" rows="${key === 'title_options' ? 3 : 2}" placeholder="${esc(ph)}">${esc(b[key])}</textarea>`}
+        </label>
+        ${key === 'keywords' && keywords.length ? `<div class="chips kw">${keywords.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div>` : ''}
+        ${key === 'title_options' && titles.length ? `<ul class="title-options">${titles.map((t) => `
+          <li><span>${esc(t)}</span><span class="muted len ${t.length > 70 ? 'over' : ''}">${t.length}/70</span>
+          ${t === v.title ? '<span class="badge ok">Current title</span>' : `<button type="button" class="link" data-use-title="${esc(t)}">Use as title</button>`}</li>`).join('')}</ul>` : ''}
+      `).join('')}
+      <div class="brief-actions">
+        <span class="muted small-note" id="brief-state">${b.updated_at ? `Saved ${timeAgo(b.updated_at)}` : 'Not saved yet'}</span>
+        <button class="btn primary sm" disabled>Save brief</button>
+      </div>
+    </form>
+  </section>`;
+}
+
+// ---------- checklist ----------
+
+function checklistCard(v) {
+  const p = v.checklist_progress;
+  const cur = STATUSES.indexOf(v.status);
+  const stages = STATUSES.filter((st) => st === v.status || v.checklist.some((i) => i.stage === st));
+  return `<section class="card checklist-card">
+    <div class="card-head">
+      <h2>${icon('checklist')}Checklist</h2>
+      <span class="muted">${p.done}/${p.total} done</span>
+    </div>
+    <div class="progress"><i style="width:${p.total ? (p.done / p.total) * 100 : 0}%"></i></div>
+    ${stages.map((st) => {
+      const items = v.checklist.filter((i) => i.stage === st);
+      const done = items.filter((i) => i.done).length;
+      const idx = STATUSES.indexOf(st);
+      return `<div class="cl-group ${idx === cur ? 'current' : idx < cur ? 'past' : 'future'}">
+        <div class="cl-head">
+          <span class="status ${STATUS_CLASS[st]}">${esc(st)}</span>
+          ${idx === cur ? '<span class="muted small">current stage</span>' : ''}
+          <span class="muted small cl-count">${done}/${items.length}</span>
+        </div>
+        <ul class="cl-items">
+          ${items.map((i) => `
+            <li class="${i.done ? 'done' : ''}">
+              <label><input type="checkbox" data-check-item="${i.id}" ${i.done ? 'checked' : ''} /><span>${esc(i.text)}</span></label>
+              <button class="icon-btn" data-delete-item="${i.id}" title="Remove from this video" aria-label="Remove item">${icon('x')}</button>
+            </li>`).join('')}
+        </ul>
+        <form class="cl-add" data-add-item="${v.id}" data-stage="${esc(st)}">
+          <input name="text" placeholder="Add an item…" autocomplete="off" maxlength="300" />
+        </form>
+      </div>`;
+    }).join('')}
+    <p class="muted small-note cl-foot">Items come from the checklists in <a href="#/settings">Settings</a>; anything you add here is for this video only.</p>
+  </section>`;
+}
+
+let currentVideo = null;
+
+function bindVideoDetail(v) {
+  currentVideo = v;
+  const form = $('#brief-form');
+  const save = form.querySelector('.brief-actions button');
+  form.addEventListener('input', () => { save.disabled = false; $('#brief-state').textContent = 'Unsaved changes'; });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    try {
+      await api(`/videos/${v.id}/brief`, { method: 'PUT', body: Object.fromEntries(new FormData(form)) });
+      toast('Brief saved');
+      router();
+    } catch (err) { toast(err.message, 'err'); save.disabled = false; }
+  });
+  view.querySelectorAll('.cl-add').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = f.text.value.trim();
+    if (!text) return;
+    try {
+      await api(`/videos/${f.dataset.addItem}/checklist`, { method: 'POST', body: { text, stage: f.dataset.stage } });
+      await router();
+      view.querySelector(`.cl-add[data-stage="${CSS.escape(f.dataset.stage)}"] input`)?.focus();
+    } catch (err) { toast(err.message, 'err'); }
+  }));
+  view.querySelectorAll('[data-check-item]').forEach((cb) => cb.addEventListener('change', async () => {
+    try {
+      await api(`/checklist-items/${cb.dataset.checkItem}`, { method: 'PATCH', body: { done: cb.checked } });
+      router();
+    } catch (err) { toast(err.message, 'err'); cb.checked = !cb.checked; }
+  }));
+}
+
+async function updateVideo(v, changes) {
+  return api(`/videos/${v.id}`, { method: 'PUT', body: {
+    title: v.title, resources_path: v.resources_path, status: v.status,
+    tag_ids: v.tags.map((t) => t.id), style_ids: v.styles.map((s) => s.id), ...changes,
+  } });
+}
+
+// ---------- calendar ----------
+
+const pad = (n) => String(n).padStart(2, '0');
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseIso = (s) => new Date(s + 'T12:00:00');
+const fmtDate = (s, opts = { weekday: 'short', day: 'numeric', month: 'short' }) => parseIso(s).toLocaleDateString(undefined, opts);
+const shortBadge = (v) => (v.is_short ? '<span class="short-badge" title="Short">S</span>' : '');
+
+function daysFromToday(iso) {
+  const t = new Date(); t.setHours(12, 0, 0, 0);
+  return Math.round((parseIso(iso) - t) / 86400000);
+}
+function relDay(iso) {
+  const n = daysFromToday(iso);
+  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n > 0 ? `in ${n} days` : `${-n} days ago`;
+}
+
+function publishBadge(v) {
+  if (!v.publish_date) return '<span class="muted">—</span>';
+  const cls = v.status === 'Published' ? 'ok' : v.overdue ? 'late' : '';
+  return `<span class="pub-date ${cls}" title="${v.overdue ? 'Past its publish date' : relDay(v.publish_date)}">${fmtDate(v.publish_date, { day: 'numeric', month: 'short' })}</span>`;
+}
+
+async function renderCalendar() {
+  const f = filtersFromHash();
+  const now = new Date();
+  const [y, m] = (f.m || `${now.getFullYear()}-${now.getMonth() + 1}`).split('-').map(Number);
+  const first = new Date(y, m - 1, 1, 12);
+  const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7)); // back to Monday
+  const last = new Date(y, m, 0, 12);
+  const end = new Date(last); end.setDate(last.getDate() + (6 - ((last.getDay() + 6) % 7))); // on to Sunday
+
+  const data = await api(`/calendar?from=${isoDate(start)}&to=${isoDate(end)}`);
+  const goal = data.settings;
+  const byDay = {};
+  for (const v of data.videos) (byDay[v.publish_date] ||= []).push(v);
+  const monthParam = (d) => `${d.getFullYear()}-${d.getMonth() + 1}`;
+  const prev = new Date(y, m - 2, 1), next = new Date(y, m, 1);
+
+  const item = (v) => `
+    <a class="cal-item ${STATUS_CLASS[v.status]} ${v.overdue ? 'late' : ''} ${v.status === 'Published' ? 'pub' : ''} ${v.link_warning ? 'link-warn' : ''}"
+       href="#/videos/${v.id}" draggable="true" data-drag-video="${v.id}"
+       title="${esc(v.title)} · ${esc(v.status)}${v.overdue ? ' · overdue' : ''}${v.parent ? ` · promotes “${esc(v.parent.title)}”` : ''}${v.link_warning ? ` · ⚠ ${esc(v.link_warning)}` : ''}">
+      <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${v.parent ? '<span class="link-mark" aria-label="linked">↗</span>' : ''}${shortBadge(v)}</a>`;
+
+  let rows = '';
+  for (let d = new Date(start); d <= end; ) {
+    let cells = '';
+    const week = [];
+    for (let i = 0; i < 7; i++, d.setDate(d.getDate() + 1)) {
+      const iso = isoDate(d);
+      const vids = byDay[iso] || [];
+      week.push(...vids);
+      cells += `<div class="cal-day ${d.getMonth() !== m - 1 ? 'other' : ''} ${iso === data.today ? 'today' : ''} ${iso < data.today ? 'past' : ''}" data-drop-date="${iso}">
+        <div class="cal-date"><span>${d.getDate()}</span>
+          <button class="cal-add" data-new-video-on="${iso}" title="New video on ${fmtDate(iso)}" aria-label="New video on ${fmtDate(iso)}">+</button></div>
+        ${vids.map(item).join('')}
+      </div>`;
+    }
+    const shorts = week.filter((v) => v.is_short).length, long = week.length - shorts;
+    const mark = (have, want) => `<span class="goal ${want === 0 ? '' : have >= want ? 'met' : 'short'}">${have}/${want}</span>`;
+    rows += `<div class="cal-row">${cells}
+      <div class="cal-week" title="Planned this week against your goal">
+        <div><span class="muted">Videos</span>${mark(long, goal.goal_long_per_week)}</div>
+        <div><span class="muted">Shorts</span>${mark(shorts, goal.goal_shorts_per_week)}</div>
+      </div></div>`;
+  }
+
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Calendar</h1><p class="sub">Plan publish dates. Drag a video onto a day to schedule it, or back to the list to clear its date.</p></div>
+      <div class="head-actions cal-nav">
+        <a class="btn ghost" href="#/calendar?m=${monthParam(prev)}" aria-label="Previous month">${icon('chevronLeft')}</a>
+        <a class="btn ghost" href="#/calendar">Today</a>
+        <a class="btn ghost" href="#/calendar?m=${monthParam(next)}" aria-label="Next month">${icon('chevronRight')}</a>
+      </div>
+    </header>
+    <div class="cal-layout">
+      <section class="card flush cal-card">
+        <div class="cal-month">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+          <span class="muted small">Goal: ${goal.goal_long_per_week} video${goal.goal_long_per_week === 1 ? '' : 's'} + ${goal.goal_shorts_per_week} Short${goal.goal_shorts_per_week === 1 ? '' : 's'} a week · <a href="#/settings">change</a></span></div>
+        <div class="cal-head">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => `<div>${n}</div>`).join('')}<div>Week</div></div>
+        ${rows}
+      </section>
+      <aside class="card cal-side" data-drop-date="">
+        ${data.overdue.length ? `
+          <h2 class="late-head">${icon('alert')}Overdue</h2>
+          <p class="muted small-note">Past their date and not published. Drag to a new day.</p>
+          <div class="cal-unscheduled cal-overdue">
+            ${data.overdue.map((v) => `
+              <a class="cal-item late ${STATUS_CLASS[v.status]}" href="#/videos/${v.id}" draggable="true" data-drag-video="${v.id}">
+                <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${shortBadge(v)}</a>
+              <span class="muted small od-date">was ${fmtDate(v.publish_date, { day: 'numeric', month: 'short' })}</span>`).join('')}
+          </div>` : ''}
+        <h2>${icon('clock')}Not scheduled</h2>
+        <p class="muted small-note">Unpublished videos without a date. Drag one onto the calendar.</p>
+        <div class="cal-unscheduled">
+          ${data.unscheduled.map((v) => `
+            <a class="cal-item ${STATUS_CLASS[v.status]}" href="#/videos/${v.id}" draggable="true" data-drag-video="${v.id}">
+              <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${shortBadge(v)}</a>`).join('')
+            || '<p class="muted small">Everything has a date.</p>'}
+        </div>
+      </aside>
+    </div>`;
+
+  bindCalendarDrag();
+}
+
+function bindCalendarDrag() {
+  let dragging = null;
+  view.querySelectorAll('[data-drag-video]').forEach((el) => {
+    el.addEventListener('dragstart', (e) => {
+      dragging = el.dataset.dragVideo;
+      e.dataTransfer.setData('text/plain', dragging);
+      e.dataTransfer.effectAllowed = 'move';
+      el.classList.add('dragging');
+    });
+    el.addEventListener('dragend', () => { el.classList.remove('dragging'); dragging = null; });
+  });
+  view.querySelectorAll('[data-drop-date]').forEach((zone) => {
+    zone.addEventListener('dragover', (e) => { if (dragging) { e.preventDefault(); zone.classList.add('drop'); } });
+    zone.addEventListener('dragleave', (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('drop'); });
+    zone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      zone.classList.remove('drop');
+      const id = e.dataTransfer.getData('text/plain') || dragging;
+      if (!id) return;
+      const date = zone.dataset.dropDate || null;
+      try {
+        await api(`/videos/${id}/schedule`, { method: 'PATCH', body: { publish_date: date } });
+        toast(date ? `Scheduled for ${fmtDate(date)}` : 'Date cleared');
+        router();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  });
+}
+
+// ---------- settings ----------
+
+async function renderSettings() {
+  let goal;
+  [TEMPLATES, goal] = await Promise.all([api('/checklist-templates'), api('/settings')]);
+  const appliesText = (t) => t.applies_to === 'all' ? 'All videos'
+    : `${t.applies_to === 'with_tag' ? 'Only videos tagged' : 'Videos not tagged'} ${t.tag_name ? tagChip({ name: t.tag_name, color: t.tag_color }) : '<span class="warn">(tag deleted)</span>'}`;
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Settings</h1><p class="sub">Manage your posting goal, tags, checklists and styles.</p></div>
+    </header>
+
+    <section class="card">
+      <h2>${icon('target')}Posting goal</h2>
+      <form class="goal-form" id="goal-form">
+        <label>Videos per week <input type="number" name="goal_long_per_week" min="0" max="50" value="${goal.goal_long_per_week}" /></label>
+        <label>Shorts per week <input type="number" name="goal_shorts_per_week" min="0" max="50" value="${goal.goal_shorts_per_week}" /></label>
+        <label>Shorts per video <input type="number" name="shorts_per_video" min="0" max="50" value="${goal.shorts_per_video}" /></label>
+        <label>Shorts are videos tagged
+          <select name="shorts_tag_id"><option value="">(none)</option>
+            ${TAGS.map((t) => `<option value="${t.id}" ${t.id === goal.shorts_tag_id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+          </select></label>
+        <button class="btn primary">Save goal</button>
+      </form>
+      <p class="muted small-note goal-note">The Calendar checks each week against this, and the Dashboard warns when the next two weeks fall short. "Shorts per video" is how many Shorts you aim to cut from each full-length video.</p>
+    </section>
+
+    <section class="card">
+      <h2>${icon('tag')}Tags</h2>
+      <form class="tag-form" id="tag-form">
+        <input type="color" name="color" value="${randomColor()}" aria-label="Tag colour" />
+        <input name="name" placeholder="New tag name, e.g. Livestream" maxlength="50" required autocomplete="off" />
+        <button class="btn primary">Add tag</button>
+      </form>
+      <ul class="tag-list" id="tag-list">
+        ${TAGS.map((t) => `
+          <li data-tag-row="${t.id}">
+            <input type="color" value="${esc(t.color)}" data-field="color" aria-label="Colour for ${esc(t.name)}" />
+            <input value="${esc(t.name)}" data-field="name" maxlength="50" aria-label="Tag name" />
+            <span class="muted nowrap">${t.video_count} video${t.video_count === 1 ? '' : 's'}</span>
+            <button class="btn primary sm" data-save-tag="${t.id}" hidden>${icon('check')}Save</button>
+            <button class="icon-action danger" data-delete-tag="${t.id}" title="Delete tag" aria-label="Delete tag">${icon('trash')}</button>
+          </li>`).join('') || '<li class="muted">No tags yet.</li>'}
+      </ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>${icon('checklist')}Checklists</h2>
+        <button class="btn primary sm" data-new-template>${icon('plus')}New checklist</button>
+      </div>
+      <p class="muted small-note">Each checklist is copied onto every matching video, grouped under the stage it belongs to. Tag rules let Shorts and regular videos get different lists.</p>
+      ${TEMPLATES.length ? `<ul class="template-list">
+        ${TEMPLATES.map((t) => `
+          <li>
+            <div class="tpl-main">
+              <div class="tpl-title"><strong>${esc(t.name)}</strong> <span class="status ${STATUS_CLASS[t.stage]}">${esc(t.stage)}</span></div>
+              <div class="muted small tpl-meta">${appliesText(t)} · ${t.items.length} item${t.items.length === 1 ? '' : 's'} · on ${t.video_count} video${t.video_count === 1 ? '' : 's'}</div>
+              <div class="tpl-items muted small">${t.items.map(esc).join(' · ')}</div>
+            </div>
+            <div class="row-actions">
+              <button class="icon-action" data-edit-template="${t.id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
+              <button class="icon-action danger" data-delete-template="${t.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
+            </div>
+          </li>`).join('')}
+      </ul>` : '<p class="muted">No checklists yet.</p>'}
+    </section>
+
+    <section class="card">
+      <h2>${icon('palette')}Styles</h2>
+      <p class="muted small-note">A style is a theme saved as a JSON file, with a preview video showing what it looks like.</p>
+      ${groupStyles(STYLES).map((grp) => `
+        <div class="style-group">
+          <div class="card-head">
+            <h3>${grp.label} <span class="count">${grp.items.length}</span></h3>
+            <button class="btn ghost sm" data-new-style="${grp.key}">${icon('plus')}New ${grp.key === 'short' ? 'Shorts' : 'video'} style</button>
+          </div>
+          ${grp.items.length
+            ? `<div class="style-grid">${grp.items.map((s) => styleCard(s, { manage: true })).join('')}</div>`
+            : `<p class="muted empty-group">No ${grp.label.toLowerCase()} styles yet.</p>`}
+        </div>`).join('')}
+    </section>`;
+
+  $('#goal-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/settings', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) });
+      toast('Goal saved');
+      router();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+
+  $('#tag-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/tags', { method: 'POST', body: { name: fd.get('name'), color: fd.get('color') } });
+      toast('Tag added');
+      router();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+
+  $('#tag-list').addEventListener('input', (e) => {
+    const row = e.target.closest('[data-tag-row]');
+    if (row) row.querySelector('[data-save-tag]').hidden = false;
+  });
+  $('#tag-list').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); e.target.closest('[data-tag-row]')?.querySelector('[data-save-tag]').click(); }
+  });
+}
+
+function styleCard(s, { manage }) {
+  return `<article class="style-card">
+    <div class="style-media" data-preview-style="${s.id}">${videoPlayer(s.preview_url, { controls: false })}</div>
+    <div class="style-body">
+      <div class="style-title"><h3>${esc(s.name)}</h3>${swatches(s.theme)}</div>
+      ${s.theme_error ? '<p class="warn">JSON file is missing or invalid</p>' : ''}
+      <p class="muted small-note"><code>${esc(s.json_file)}</code> · ${s.video_count} video${s.video_count === 1 ? '' : 's'}</p>
+      <div class="style-actions">
+        <button class="btn ghost sm" data-preview-style="${s.id}">${icon('eye')}Preview</button>
+        ${manage ? `
+          <button class="btn ghost sm" data-edit-style="${s.id}">${icon('edit')}Edit</button>
+          <button class="btn ghost sm" data-reveal-style="${s.id}" title="Show the JSON file in Finder">${icon('file')}Show file</button>
+          <button class="btn ghost sm danger" data-delete-style="${s.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>` : ''}
+      </div>
+    </div>
+  </article>`;
+}
+
+const STYLE_GROUPS = [['video', 'Videos'], ['short', 'Shorts']];
+const groupStyles = (list) => STYLE_GROUPS.map(([key, label]) => ({ key, label, items: list.filter((s) => (s.format || 'video') === key) }));
+
+const randomColor = () => '#' + [0, 0, 0].map(() => (80 + Math.floor(Math.random() * 150)).toString(16).padStart(2, '0')).join('');
+
+// ---------- video dialog ----------
+
+const videoDialog = $('#video-dialog');
+const videoForm = $('#video-form');
+let editingVideoId = null;
+
+function syncParentField() {
+  const shortTag = SETTINGS.shorts_tag_id;
+  const checked = [...videoForm.querySelectorAll('[name=tag_ids]:checked')].some((cb) => Number(cb.value) === shortTag);
+  $('#parent-wrap').hidden = !checked;
+}
+videoForm.addEventListener('change', (e) => { if (e.target.name === 'tag_ids') syncParentField(); });
+
+async function openVideoDialog(video = null, defaults = {}) {
+  editingVideoId = video?.id ?? null;
+  $('#video-dialog-title').textContent = video ? 'Edit video' : 'New video';
+  $('#video-form-error').textContent = '';
+  videoForm.title.value = video?.title ?? '';
+  videoForm.resources_path.value = video?.resources_path ?? '';
+  videoForm.publish_date.value = video?.publish_date ?? defaults.publish_date ?? '';
+  videoForm.status.innerHTML = STATUSES.map((s) => `<option ${s === (video?.status ?? 'Idea') ? 'selected' : ''}>${esc(s)}</option>`).join('');
+
+  const selTags = new Set(video?.tags.map((t) => t.id) ?? defaults.tag_ids ?? []);
+  $('#tag-picker').innerHTML = TAGS.map((t) => `
+    <label class="pick" style="--c:${esc(t.color)}">
+      <input type="checkbox" name="tag_ids" value="${t.id}" ${selTags.has(t.id) ? 'checked' : ''} />
+      <span>${esc(t.name)}</span>
+    </label>`).join('');
+  $('#tag-picker-empty').hidden = TAGS.length > 0;
+
+  const selStyles = new Set(video?.styles.map((s) => s.id));
+  $('#style-picker').innerHTML = groupStyles(STYLES).filter((grp) => grp.items.length).map((grp) => `
+    <div class="pick-group-label">${grp.label}</div>
+    ${grp.items.map((s) => `
+    <label class="pick-style">
+      <input type="checkbox" name="style_ids" value="${s.id}" ${selStyles.has(s.id) ? 'checked' : ''} />
+      <span class="thumb">${s.preview_url ? `<video src="${esc(s.preview_url)}#t=0.5" muted preload="metadata"></video>` : ''}</span>
+      <span class="pick-name">${esc(s.name)} ${swatches(s.theme)}</span>
+    </label>`).join('')}`).join('');
+  $('#style-picker-empty').hidden = STYLES.length > 0;
+
+  // "Promotes" is for Shorts only: list full-length videos to link to.
+  const others = (await api('/videos')).filter((x) => !x.is_short && x.id !== video?.id);
+  const parentId = video?.parent_id ?? defaults.parent_id ?? '';
+  videoForm.parent_id.innerHTML = '<option value="">— Not linked —</option>' + others.map((x) =>
+    `<option value="${x.id}" ${x.id === parentId ? 'selected' : ''}>${esc(x.title)}${x.publish_date ? ` · ${fmtDate(x.publish_date, { day: 'numeric', month: 'short' })}` : ''}</option>`).join('');
+  syncParentField();
+  if (defaults.title && !video) videoForm.title.value = defaults.title;
+
+  videoDialog.showModal();
+  videoForm.title.focus();
+}
+
+videoForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(videoForm);
+  const body = {
+    title: fd.get('title'),
+    resources_path: fd.get('resources_path'),
+    status: fd.get('status'),
+    publish_date: fd.get('publish_date') || null,
+    parent_id: $('#parent-wrap').hidden ? null : (Number(fd.get('parent_id')) || null),
+    tag_ids: fd.getAll('tag_ids').map(Number),
+    style_ids: fd.getAll('style_ids').map(Number),
+  };
+  try {
+    const saved = editingVideoId
+      ? await api(`/videos/${editingVideoId}`, { method: 'PUT', body })
+      : await api('/videos', { method: 'POST', body });
+    videoDialog.close();
+    toast(editingVideoId ? 'Video saved' : 'Video created');
+    if (!editingVideoId) location.hash = `#/videos/${saved.id}`;
+    else router();
+  } catch (err) {
+    $('#video-form-error').textContent = err.message;
+  }
+});
+
+// ---------- checklist template dialog ----------
+
+const templateDialog = $('#template-dialog');
+const templateForm = $('#template-form');
+let editingTemplate = null;
+
+function syncTemplateTagField() {
+  const needsTag = templateForm.applies_to.value !== 'all';
+  $('#template-tag-wrap').hidden = !needsTag;
+  templateForm.tag_id.required = needsTag;
+}
+templateForm.applies_to.addEventListener('change', syncTemplateTagField);
+
+function openTemplateDialog(t = null) {
+  editingTemplate = t;
+  templateForm.reset();
+  $('#template-dialog-title').textContent = t ? 'Edit checklist' : 'New checklist';
+  $('#template-form-error').textContent = '';
+  templateForm.stage.innerHTML = STATUSES.map((s) => `<option ${s === (t?.stage ?? 'Editing') ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  templateForm.tag_id.innerHTML = '<option value="">Choose a tag…</option>' +
+    TAGS.map((tg) => `<option value="${tg.id}" ${tg.id === t?.tag_id ? 'selected' : ''}>${esc(tg.name)}</option>`).join('');
+  templateForm.name.value = t?.name ?? '';
+  templateForm.applies_to.value = t?.applies_to ?? 'all';
+  templateForm.items.value = t ? t.items.join('\n') : '';
+  syncTemplateTagField();
+  templateDialog.showModal();
+  templateForm.name.focus();
+}
+
+templateForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = Object.fromEntries(new FormData(templateForm));
+  try {
+    if (editingTemplate) await api(`/checklist-templates/${editingTemplate.id}`, { method: 'PUT', body });
+    else await api('/checklist-templates', { method: 'POST', body });
+    templateDialog.close();
+    toast('Checklist saved');
+    router();
+  } catch (err) { $('#template-form-error').textContent = err.message; }
+});
+
+// ---------- style dialog ----------
+
+const styleDialog = $('#style-dialog');
+const styleForm = $('#style-form');
+let editingStyle = null;
+
+const THEME_TEMPLATE = {
+  colors: { primary: '#ff0050', secondary: '#00f2ea', background: '#0b0b0f', text: '#ffffff' },
+  fonts: { heading: 'Montserrat ExtraBold', body: 'Inter' },
+  captions: { position: 'bottom', animation: 'pop', highlight: '#ffe600' },
+  transitions: ['whip-pan', 'glitch'],
+  music: '',
+};
+
+function openStyleDialog(style = null, format = 'video') {
+  editingStyle = style;
+  styleForm.reset();
+  $('#style-dialog-title').textContent = style ? 'Edit style' : 'New style';
+  $('#style-form-error').textContent = '';
+  $('#style-upload-progress').hidden = true;
+  styleForm.name.value = style?.name ?? '';
+  styleForm.format.value = style?.format ?? format;
+  styleForm.theme.value = JSON.stringify(style ? (style.theme ?? {}) : THEME_TEMPLATE, null, 2);
+  $('#style-preview-current').innerHTML = style?.preview_url ? videoPlayer(style.preview_url) : '';
+  $('#style-preview-remove-wrap').hidden = !style?.preview_url;
+  $('#style-preview-label').textContent = style?.preview_url
+    ? 'Replace with another video file…'
+    : 'Choose a video file (mp4, webm, mov — up to 500 MB)';
+  styleDialog.showModal();
+  styleForm.name.focus();
+}
+
+styleForm.preview.addEventListener('change', () => {
+  const file = styleForm.preview.files[0];
+  if (!file) return;
+  $('#style-preview-label').textContent = `${file.name} (${(file.size / 1048576).toFixed(1)} MB)`;
+  $('#style-preview-current').innerHTML = videoPlayer(URL.createObjectURL(file));
+});
+
+$('#style-import').addEventListener('click', () => $('#style-import-file').click());
+$('#style-import-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    let parsed = JSON.parse(await file.text());
+    // Accept either a bare theme or a full style file ({ name, theme }).
+    if (parsed && typeof parsed.theme === 'object' && !Array.isArray(parsed.theme)) {
+      if (!styleForm.name.value && parsed.name) styleForm.name.value = parsed.name;
+      parsed = parsed.theme;
+    }
+    styleForm.theme.value = JSON.stringify(parsed, null, 2);
+    if (!styleForm.name.value) styleForm.name.value = file.name.replace(/\.json$/i, '').replace(/[-_]+/g, ' ');
+    $('#style-form-error').textContent = '';
+  } catch (err) {
+    $('#style-form-error').textContent = `That file isn't valid JSON: ${err.message}`;
+  }
+  e.target.value = '';
+});
+
+$('#style-format').addEventListener('click', () => {
+  try {
+    styleForm.theme.value = JSON.stringify(JSON.parse(styleForm.theme.value || '{}'), null, 2);
+    $('#style-form-error').textContent = '';
+  } catch (err) { $('#style-form-error').textContent = `Invalid JSON: ${err.message}`; }
+});
+
+function uploadPreview(styleId, file) {
+  return new Promise((resolve, reject) => {
+    const bar = $('#style-upload-progress');
+    bar.hidden = false;
+    bar.value = 0;
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', `/api/styles/${styleId}/preview`);
+    xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = (e.loaded / e.total) * 100; };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      xhr.status < 300 ? resolve(data) : reject(new Error(data.error || `Upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error('Upload failed'));
+    xhr.send(file);
+  });
+}
+
+styleForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#style-form-error');
+  err.textContent = '';
+  let theme;
+  try { theme = JSON.parse(styleForm.theme.value || '{}'); }
+  catch (x) { err.textContent = `Theme is not valid JSON: ${x.message}`; return; }
+  if (!theme || typeof theme !== 'object' || Array.isArray(theme)) { err.textContent = 'Theme must be a JSON object ({ … })'; return; }
+
+  const submit = styleForm.querySelector('[type=submit]');
+  submit.disabled = true;
+  try {
+    const body = { name: styleForm.name.value, format: styleForm.format.value, theme };
+    const saved = editingStyle
+      ? await api(`/styles/${editingStyle.id}`, { method: 'PUT', body })
+      : await api('/styles', { method: 'POST', body });
+    editingStyle = saved; // so a failed upload retry updates instead of duplicating
+    const file = styleForm.preview.files[0];
+    if (file) await uploadPreview(saved.id, file);
+    else if (styleForm.remove_preview.checked) await api(`/styles/${saved.id}/preview`, { method: 'DELETE' });
+    styleDialog.close();
+    toast('Style saved');
+    router();
+  } catch (x) {
+    err.textContent = x.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+// ---------- preview dialog ----------
+
+const previewDialog = $('#preview-dialog');
+async function openPreview(styleId) {
+  const s = STYLES.find((x) => x.id === Number(styleId)) || (await api(`/styles/${styleId}`));
+  $('#preview-dialog-title').innerHTML = `${esc(s.name)} ${swatches(s.theme)}`;
+  $('#preview-dialog-video').innerHTML = videoPlayer(s.preview_url, { autoplay: true });
+  $('#preview-dialog-json').textContent = s.theme_error ? 'JSON file is missing or invalid.' : JSON.stringify(s.theme, null, 2);
+  previewDialog.showModal();
+}
+previewDialog.addEventListener('close', () => ($('#preview-dialog-video').innerHTML = ''));
+
+// ---------- global click handling ----------
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-new-video],[data-edit-video],[data-delete-video],[data-open-folder],[data-new-style],[data-edit-style],[data-delete-style],[data-reveal-style],[data-preview-style],[data-save-tag],[data-delete-tag],[data-close],[data-set-status],[data-use-title],[data-delete-item],[data-new-template],[data-edit-template],[data-delete-template],[data-new-video-on],[data-new-short-for]');
+  if (!el) return;
+  const d = el.dataset;
+  try {
+    if ('close' in d) el.closest('dialog').close();
+    else if (d.setStatus) {
+      await updateVideo(currentVideo, { status: d.setStatus });
+      toast(`Moved to ${d.setStatus}`);
+      router();
+    }
+    else if ('useTitle' in d) {
+      await updateVideo(currentVideo, { title: d.useTitle });
+      toast('Title updated');
+      router();
+    }
+    else if (d.deleteItem) {
+      await api(`/checklist-items/${d.deleteItem}`, { method: 'DELETE' });
+      router();
+    }
+    else if ('newTemplate' in d) openTemplateDialog();
+    else if (d.editTemplate) openTemplateDialog(TEMPLATES.find((t) => t.id === Number(d.editTemplate)));
+    else if (d.deleteTemplate) {
+      const t = TEMPLATES.find((x) => x.id === Number(d.deleteTemplate));
+      if (!confirm(`Delete the checklist "${t?.name}"? Videos keep the items they already have.`)) return;
+      await api(`/checklist-templates/${d.deleteTemplate}`, { method: 'DELETE' });
+      toast('Checklist deleted');
+      router();
+    }
+    else if ('newVideo' in d) { await loadLookups(); openVideoDialog(); }
+    else if (d.newShortFor) {
+      await loadLookups();
+      openVideoDialog(null, { title: `${currentVideo.title} (Short)`, tag_ids: [SETTINGS.shorts_tag_id], parent_id: Number(d.newShortFor) });
+    }
+    else if (d.newVideoOn) { e.preventDefault(); await loadLookups(); openVideoDialog(null, { publish_date: d.newVideoOn }); }
+    else if (d.editVideo) { await loadLookups(); openVideoDialog(await api(`/videos/${d.editVideo}`)); }
+    else if (d.deleteVideo) {
+      if (!confirm('Delete this video project? Its resources folder on disk is not touched.')) return;
+      await api(`/videos/${d.deleteVideo}`, { method: 'DELETE' });
+      toast('Video deleted');
+      if (location.hash.startsWith('#/videos/')) location.hash = '#/videos'; else router();
+    }
+    else if (d.openFolder) { await api(`/videos/${d.openFolder}/open`, { method: 'POST' }); toast('Opened in Finder'); }
+    else if ('newStyle' in d) openStyleDialog(null, d.newStyle || 'video');
+    else if (d.editStyle) openStyleDialog(await api(`/styles/${d.editStyle}`));
+    else if (d.revealStyle) { await api(`/styles/${d.revealStyle}/reveal`, { method: 'POST' }); }
+    else if (d.deleteStyle) {
+      const s = STYLES.find((x) => x.id === Number(d.deleteStyle));
+      const used = s?.video_count ? ` It is used by ${s.video_count} video${s.video_count === 1 ? '' : 's'}.` : '';
+      if (!confirm(`Delete the style "${s?.name}"? Its JSON file and preview video will be removed.${used}`)) return;
+      await api(`/styles/${d.deleteStyle}`, { method: 'DELETE' });
+      toast('Style deleted');
+      router();
+    }
+    else if (d.previewStyle) { e.preventDefault(); await openPreview(d.previewStyle); }
+    else if (d.saveTag) {
+      const row = el.closest('[data-tag-row]');
+      await api(`/tags/${d.saveTag}`, { method: 'PUT', body: {
+        name: row.querySelector('[data-field=name]').value,
+        color: row.querySelector('[data-field=color]').value,
+      } });
+      toast('Tag saved');
+      router();
+    }
+    else if (d.deleteTag) {
+      const t = TAGS.find((x) => x.id === Number(d.deleteTag));
+      const used = t?.video_count ? ` It will be removed from ${t.video_count} video${t.video_count === 1 ? '' : 's'}.` : '';
+      if (!confirm(`Delete the tag "${t?.name}"?${used}`)) return;
+      await api(`/tags/${d.deleteTag}`, { method: 'DELETE' });
+      toast('Tag deleted');
+      router();
+    }
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+});
+
+// Play style previews on hover in the grids.
+document.addEventListener('mouseover', (e) => {
+  const v = e.target.closest('.style-media')?.querySelector('video');
+  if (v && v.paused) v.play().catch(() => {});
+});
+document.addEventListener('mouseout', (e) => {
+  const media = e.target.closest('.style-media');
+  if (media && !media.contains(e.relatedTarget)) media.querySelector('video')?.pause();
+});
+
+// Close dialogs on backdrop click.
+document.querySelectorAll('dialog').forEach((dlg) =>
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }));
+
+router();

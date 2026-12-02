@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cutlist</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%23ef4444'/><path d='M9.5 7.5v9l7-4.5z' fill='white'/></svg>" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.5 7.5v9l7-4.5z" fill="currentColor"/></svg></span>
+      <span>Cutlist</span>
+    </div>
+    <nav>
+      <a href="#/dashboard" data-nav="dashboard"><span data-icon="dashboard"></span>Dashboard</a>
+      <a href="#/videos" data-nav="videos"><span data-icon="video"></span>Videos</a>
+      <a href="#/calendar" data-nav="calendar"><span data-icon="calendar"></span>Calendar</a>
+      <a href="#/settings" data-nav="settings"><span data-icon="settings"></span>Settings</a>
+    </nav>
+    <p class="sidebar-foot">Local &amp; private · runs on this Mac</p>
+  </aside>
+
+  <main id="view" tabindex="-1"></main>
+
+  <dialog id="video-dialog">
+    <form id="video-form" method="dialog">
+      <h2 id="video-dialog-title">New video</h2>
+      <label>Title
+        <input name="title" required maxlength="200" placeholder="e.g. Running Llama locally on a Mac" autocomplete="off" />
+      </label>
+      <label>Resources folder
+        <input name="resources_path" placeholder="/Users/you/Videos/my-project" autocomplete="off" spellcheck="false" />
+        <small>Full path to the folder on this computer that holds footage, scripts and assets. <code>~</code> works too.</small>
+      </label>
+      <div class="row-2">
+        <label>Status
+          <select name="status"></select>
+        </label>
+        <label>Publish date
+          <input type="date" name="publish_date" />
+        </label>
+      </div>
+      <small class="form-hint">A video moves past Idea once its brief says who it's for and the hook. The publish date puts it on the Calendar.</small>
+      <fieldset>
+        <legend>Tags</legend>
+        <div id="tag-picker" class="tag-picker"></div>
+        <small id="tag-picker-empty" hidden>No tags yet. Create them in <a href="#/settings">Settings</a>.</small>
+      </fieldset>
+      <label id="parent-wrap" hidden>Promotes
+        <select name="parent_id"></select>
+        <small>The full-length video this Short points viewers to (YouTube's "related video" link).</small>
+      </label>
+      <fieldset>
+        <legend>Styles</legend>
+        <div id="style-picker" class="style-picker"></div>
+        <small id="style-picker-empty" hidden>No styles yet. Add them in <a href="#/settings">Settings</a>.</small>
+      </fieldset>
+      <p class="form-error" id="video-form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary" value="save">Save video</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="style-dialog" class="wide">
+    <form id="style-form" method="dialog">
+      <h2 id="style-dialog-title">New style</h2>
+      <label>Name
+        <input name="name" required maxlength="60" placeholder="e.g. Neon Glitch" autocomplete="off" />
+      </label>
+      <label>Group
+        <select name="format">
+          <option value="video">Videos — regular 16:9 uploads</option>
+          <option value="short">Shorts — vertical 9:16</option>
+        </select>
+      </label>
+      <label>
+        <span class="label-row">Theme JSON
+          <span class="label-actions">
+            <button type="button" class="btn ghost sm" id="style-import">Import .json file</button>
+            <button type="button" class="btn ghost sm" id="style-format">Format</button>
+          </span>
+        </span>
+        <textarea name="theme" rows="14" spellcheck="false" class="mono"></textarea>
+        <small>Saved as a <code>.json</code> file in <code>data/styles/</code>. Any JSON object works: colours, fonts, captions, transitions, music…</small>
+        <input type="file" id="style-import-file" accept=".json,application/json" hidden />
+      </label>
+      <div class="preview-field">
+        <span class="label-text">Preview video</span>
+        <div id="style-preview-current"></div>
+        <label class="file-drop">
+          <input type="file" name="preview" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/ogg" />
+          <span data-icon="upload" class="drop-icon"></span><span id="style-preview-label">Choose a video file (mp4, webm, mov — up to 500 MB)</span>
+        </label>
+        <label class="inline-check" id="style-preview-remove-wrap" hidden>
+          <input type="checkbox" name="remove_preview" /> Remove current preview
+        </label>
+      </div>
+      <progress id="style-upload-progress" max="100" value="0" hidden></progress>
+      <p class="form-error" id="style-form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary" value="save">Save style</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="preview-dialog" class="wide">
+    <div class="preview-dialog-body">
+      <div class="preview-dialog-head">
+        <h2 id="preview-dialog-title"></h2>
+        <button type="button" class="btn ghost sm" data-close>Close</button>
+      </div>
+      <div id="preview-dialog-video"></div>
+      <details>
+        <summary>Theme JSON</summary>
+        <pre id="preview-dialog-json" class="mono"></pre>
+      </details>
+    </div>
+  </dialog>
+
+  <dialog id="template-dialog">
+    <form id="template-form" method="dialog">
+      <h2 id="template-dialog-title">New checklist</h2>
+      <label>Name
+        <input name="name" required maxlength="80" placeholder="e.g. Before publishing" autocomplete="off" />
+      </label>
+      <label>Stage
+        <select name="stage"></select>
+        <small>The stage these items belong to. They show up on the video's checklist under that stage.</small>
+      </label>
+      <div class="row-2">
+        <label>Applies to
+          <select name="applies_to">
+            <option value="all">All videos</option>
+            <option value="with_tag">Only videos with tag…</option>
+            <option value="without_tag">Videos without tag…</option>
+          </select>
+        </label>
+        <label id="template-tag-wrap">Tag
+          <select name="tag_id"></select>
+        </label>
+      </div>
+      <label>Items
+        <textarea name="items" rows="8" required placeholder="One item per line"></textarea>
+        <small>Added to every matching video automatically, including existing ones. Items you add later are added to those videos too; items you remove stay on videos that already have them.</small>
+      </label>
+      <p class="form-error" id="template-form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save checklist</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
