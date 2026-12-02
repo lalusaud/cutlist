@@ -1,0 +1,80 @@
+{
+  "name": "Side-by-Side Showdown",
+  "format": "video",
+  "preview": "side-by-side-showdown-a8b076.webm",
+  "theme": {
+    "reference": {
+      "analysed": "first 60 seconds of a 25-minute video",
+      "summary": "Head-to-head comparison: the contenders' outputs play side by side on a near-black stage, each with its own colour tag. Bold condensed headlines name the test, and a fair-test setup is stated up front. Callouts point out the details that decide each round."
+    },
+    "colors": {
+      "background": "#0a0b10",
+      "text": "#ffffff",
+      "textMuted": "#9aa0ab",
+      "contenders": [
+        "#5b9ffe",
+        "#f4a347",
+        "#5ec284"
+      ],
+      "contenderLabelText": "#0a0b10",
+      "callout": "#ef6a4c",
+      "titleOverlayDim": "rgba(0,0,0,0.55)"
+    },
+    "fonts": {
+      "headline": "Bebas Neue / Anton (tall condensed, uppercase)",
+      "subtitle": "Roboto / Inter Regular",
+      "label": "Inter ExtraBold, uppercase, small",
+      "prompt": "monospace (JetBrains Mono / SF Mono)"
+    },
+    "layouts": {
+      "sideBySide": {
+        "use": "every comparison beat",
+        "grid": "2 or 3 equal 16:9 panels in a row, vertically centred, thin gutters, no borders",
+        "labels": "rounded pill under each panel's bottom-left corner in that contender's colour, dark uppercase text",
+        "rule": "each contender keeps the same colour and position for the whole video"
+      },
+      "headline": "short uppercase headline centred at the top (e.g. the constraint or the test name)",
+      "titleCard": "big centred headline over the next clip, blurred and darkened",
+      "singleFocus": "one output full frame, with a circle highlight and a coral pill caption on the detail; a small corner tag for playback notes such as 0.25x SLOW-MO",
+      "promptReveal": "the shared input (prompt or first frame) shown once: image with a small 'same for all' tag and the prompt typed out in monospace with a cursor"
+    },
+    "captions": {
+      "burnedIn": true,
+      "style": "white, centred, bottom, no background box, 1–2 lines, follows the voice-over"
+    },
+    "structure": [
+      {
+        "segment": "cold_open",
+        "to": "0:08",
+        "notes": "All contenders' best clips side by side under a headline stating the constraint (e.g. ONE 16 GB CARD)."
+      },
+      {
+        "segment": "question",
+        "to": "0:15",
+        "notes": "Title card with the challenge as a question."
+      },
+      {
+        "segment": "fair_test",
+        "to": "0:40",
+        "notes": "Prove it is fair: same input, same prompt, same settings. Show the input once, then the three results of it."
+      },
+      {
+        "segment": "rounds",
+        "to": "end",
+        "notes": "Title card per round (e.g. 6 ROUNDS → ROUND 1 …), side-by-side result, then zoom in on the deciding detail with a callout."
+      }
+    ],
+    "transitions": [
+      "hard cut",
+      "blur and darken into title card"
+    ],
+    "pacing": {
+      "averageShotSeconds": 4,
+      "energy": "steady, narrated, evidence first"
+    },
+    "audio": {
+      "voiceOver": true,
+      "music": "not checked"
+    }
+  }
+}

@@ -1,3 +1,8 @@
 node_modules/
-data/
 .DS_Store
+
+# Local data stays on this Mac, except the style JSON files
+data/*
+!data/styles/
+data/styles/*
+!data/styles/*.json

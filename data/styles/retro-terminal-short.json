@@ -1,0 +1,90 @@
+{
+  "name": "Retro Terminal Short",
+  "format": "short",
+  "preview": "retro-terminal-short-774ca7.webm",
+  "theme": {
+    "reference": {
+      "analysed": "first 60 seconds of a 2:58 Short",
+      "summary": "Vertical animated explainer: neon-lime line art on near-black, a retro HUD with timeline stamp and step counter, small narration subtitles at the top and a huge one-to-three-word kinetic keyword at the bottom."
+    },
+    "format": {
+      "aspect": "9:16",
+      "resolution": "1080x1920",
+      "length": "60–180 s",
+      "footage": "100% motion graphics, no on-camera presenter"
+    },
+    "colors": {
+      "background": "#030503",
+      "glow": "#0c1a08",
+      "accent": "#b5e35f",
+      "lineArt": "#8fc85a",
+      "hudText": "#b9cf84",
+      "text": "#ffffff",
+      "warning": "#ff4d4d"
+    },
+    "fonts": {
+      "hud": "dot-matrix / LCD monospace (e.g. VT323, Press Start 2P)",
+      "hudLabel": "monospace, uppercase, wide letter-spacing",
+      "subtitle": "Roboto / Inter Regular",
+      "keyword": "Inter Black or Montserrat Black, uppercase"
+    },
+    "hud": {
+      "position": "top-left",
+      "stamp": "large LCD-style timeline marker (a year, a date or a step), changes when the story moves on",
+      "label": "STEP n · CHAPTER NAME under the stamp",
+      "progress": "row of short segments under the label: lit = chapters done"
+    },
+    "captions": {
+      "narration": {
+        "position": "top, under the HUD, indented",
+        "style": "white, small, sentence case, 2 lines max, follows the voice-over phrase by phrase"
+      },
+      "keyword": {
+        "position": "about 78% down, centred (keep above the Shorts UI)",
+        "style": "1–3 words, uppercase, heavy, white with the key word in accent lime",
+        "timing": "changes every phrase, hard on"
+      }
+    },
+    "visuals": {
+      "style": "isometric wireframe and pixel-art line drawings with neon glow",
+      "motifs": [
+        "perspective grid floor",
+        "isometric chips and stacked blocks",
+        "retro CRT monitor",
+        "dot grids and counters",
+        "simple bar meters with labels"
+      ],
+      "comparison": "two subjects side by side with labels and meters; a red ≠ or highlight marks the difference",
+      "numbers": "big monospace counters that tick up, with a small caption label above"
+    },
+    "structure": [
+      {
+        "segment": "hook",
+        "to": "0:03",
+        "notes": "Open on a 'what if' scenario in the first sentence; HUD reads TOMORROW / THE QUESTION."
+      },
+      {
+        "segment": "setup",
+        "to": "0:25",
+        "notes": "Jump back in time (HUD year changes), show the stakes with one big number."
+      },
+      {
+        "segment": "steps",
+        "to": "end",
+        "notes": "Story told as numbered steps, each with its own HUD year and chapter name."
+      }
+    ],
+    "transitions": [
+      "hard cut",
+      "elements draw on / light up in place"
+    ],
+    "pacing": {
+      "averageBeatSeconds": 3,
+      "energy": "fast, documentary voice-over"
+    },
+    "audio": {
+      "voiceOver": true,
+      "music": "not checked"
+    }
+  }
+}

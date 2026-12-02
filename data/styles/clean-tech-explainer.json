@@ -1,0 +1,78 @@
+{
+  "name": "Clean Tech Explainer",
+  "format": "video",
+  "preview": "clean-tech-explainer-e47943.webm",
+  "theme": {
+    "reference": {
+      "analysed": "first 60 seconds",
+      "summary": "Calm, no-gimmick tech explainer: talking-head cold open, then browser screen recordings as evidence, then minimal numbered title cards on deep indigo."
+    },
+    "colors": {
+      "background": "#1d1338",
+      "accent": "#7b8fe0",
+      "text": "#f4f2fa",
+      "textMuted": "#bcb8c7",
+      "highlight": "#2fa37e"
+    },
+    "fonts": {
+      "heading": "Inter SemiBold",
+      "body": "Inter",
+      "mono": "SF Mono",
+      "fallback": "system sans-serif (SF Pro / Helvetica Neue)"
+    },
+    "structure": [
+      {
+        "segment": "cold_open",
+        "from": "0:00",
+        "to": "0:14",
+        "type": "talking_head",
+        "notes": "State the claim being tested and the question in the first 10 seconds. No intro animation or logo sting."
+      },
+      {
+        "segment": "evidence",
+        "from": "0:14",
+        "to": "0:40",
+        "type": "screen_recording",
+        "notes": "Show the source: benchmark chart, model pages. Visible cursor points at the numbers being discussed."
+      },
+      {
+        "segment": "agenda",
+        "from": "0:40",
+        "to": "1:00+",
+        "type": "title_card",
+        "notes": "Numbered list of the tests, revealed one line at a time as each is named."
+      }
+    ],
+    "talkingHead": {
+      "framing": "medium close-up, subject right of centre, eye-line in upper third",
+      "background": "real room: daylight window on the left, large green plant, light woven panel behind",
+      "lighting": "soft natural window key, low contrast, warm-neutral grade",
+      "camera": "static, locked off"
+    },
+    "screenRecording": {
+      "app": "dark-chrome desktop browser, full width, no zoom-ins or picture-in-picture",
+      "cursor": "visible, used as a pointer",
+      "shotLength": "about 7 seconds per page"
+    },
+    "titleCards": {
+      "layout": "left aligned, about 8% left margin, starting at about 35% from the top",
+      "style": "numbered list, number in accent colour, item in text colour, semibold, large",
+      "reveal": "one line appears per item as it is spoken, hard on, no motion",
+      "decoration": "none: flat background, no icons, no lower thirds"
+    },
+    "captions": {
+      "burnedIn": false
+    },
+    "transitions": [
+      "hard cut"
+    ],
+    "pacing": {
+      "averageShotSeconds": 7,
+      "energy": "calm, conversational"
+    },
+    "audio": {
+      "music": "none or very low under the voice",
+      "sfx": "none"
+    }
+  }
+}
