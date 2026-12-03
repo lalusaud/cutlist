@@ -235,7 +235,7 @@ function videoTable(videos, { compact = false } = {}) {
     <thead><tr><th>Title</th><th>Status</th><th>Publish</th><th>Prep</th><th>Tags</th><th>Styles</th>${compact ? '<th>Updated</th>' : '<th>Resources</th><th></th>'}</tr></thead>
     <tbody>
       ${videos.map((v) => `
-        <tr>
+        <tr${v.status === 'Published' ? ' class="is-published"' : ''}>
           <td><a class="title-link" href="#/videos/${v.id}">${esc(v.title)}</a>${linkSub(v)}</td>
           <td>${statusPill(v.status)}</td>
           <td class="nowrap">${publishBadge(v)}</td>
