@@ -37,7 +37,7 @@ export function setParent(videoId, parentId) {
   }
 }
 
-const parentRow = db.prepare('SELECT id, title, status, publish_date FROM videos WHERE id = ?');
+const parentRow = db.prepare('SELECT id, slug, title, status, publish_date FROM videos WHERE id = ?');
 const childCount = db.prepare('SELECT COUNT(*) AS n FROM videos WHERE parent_id = ?');
 
 // Extra fields for hydrate(): the parent (for Shorts), the Shorts count (for full videos)

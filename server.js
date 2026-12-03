@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { join, extname, dirname, isAbsolute, normalize } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { db, STATUSES, STYLE_FORMATS, stylesDir, mediaDir } from './db.js';
+import { db, STATUSES, STYLE_FORMATS, stylesDir, mediaDir, setVideoSlug, findVideoId } from './db.js';
 import {
   getBrief, briefComplete, assertCanUseStatus, syncChecklist, getChecklist, checklistProgress, registerPlanningRoutes,
 } from './planning.js';
@@ -165,7 +165,7 @@ route('GET', '/api/dashboard', () => {
       const p = h.checklist_progress;
       const todo = !h.brief_complete ? 'Write the brief'
         : p.stage_done < p.stage_total ? nextItem.get(v.id, v.status)?.text : null;
-      return todo ? { id: v.id, title: v.title, status: v.status, todo, open: p.stage_total - p.stage_done, brief_complete: h.brief_complete } : null;
+      return todo ? { id: v.id, slug: v.slug, title: v.title, status: v.status, todo, open: p.stage_total - p.stage_done, brief_complete: h.brief_complete } : null;
     })
     .filter(Boolean).slice(0, 8);
   const needsBrief = db.prepare('SELECT id FROM videos').all().filter((r) => !briefComplete(getBrief(r.id))).length;
@@ -187,13 +187,15 @@ route('GET', '/api/videos', (req, _p, url) => {
   return db.prepare(sql).all(...args).map(hydrate);
 });
 
-route('GET', '/api/videos/:id', (_r, { id }) => getVideo(Number(id)));
+// :id here may also be the video's slug, current or old
+route('GET', '/api/videos/:id', (_r, { id }) => getVideo(findVideoId(decodeURIComponent(id)) ?? 0));
 
 route('POST', '/api/videos', async (req) => {
   const v = validateVideo(await readJson(req));
   assertCanUseStatus(null, v.status);
   const id = transaction(() => {
     const r = db.prepare('INSERT INTO videos (title, resources_path, status, publish_date) VALUES (?, ?, ?, ?)').run(v.title, v.resources_path, v.status, v.publish_date ?? null);
+    setVideoSlug(Number(r.lastInsertRowid), v.title);
     setVideoTags(r.lastInsertRowid, v.tagIds);
     setVideoStyles(r.lastInsertRowid, v.styleIds);
     syncChecklist(Number(r.lastInsertRowid));
@@ -210,6 +212,7 @@ route('PUT', '/api/videos/:id', async (req, { id }) => {
   transaction(() => {
     db.prepare(`UPDATE videos SET title = ?, resources_path = ?, status = ?, publish_date = ?, updated_at = datetime('now') WHERE id = ?`)
       .run(v.title, v.resources_path, v.status, v.publish_date === undefined ? old.publish_date : v.publish_date, Number(id));
+    if (v.title !== old.title) setVideoSlug(Number(id), v.title);
     setVideoTags(Number(id), v.tagIds);
     setVideoStyles(Number(id), v.styleIds);
     syncChecklist(Number(id));

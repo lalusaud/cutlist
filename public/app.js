@@ -79,6 +79,9 @@ const routes = {
 };
 
 let lastPath = null;
+
+// A video's address uses its title slug; old ids still work.
+const videoHref = (v) => `#/videos/${v.slug || v.id}`;
 async function router() {
   const [, page = 'dashboard', id] = location.hash.split('?')[0].split('/');
   const key = page === 'videos' && id ? 'video' : page;
@@ -130,7 +133,7 @@ async function renderDashboard() {
     ${d.needShorts.videos.length ? `<section class="card">
       <div class="card-head"><h2>${icon('scissors')}Videos that need Shorts</h2><span class="muted small">Target: ${d.needShorts.target} per video · <a href="#/settings">change</a></span></div>
       <ul class="sched-list">
-        ${d.needShorts.videos.slice(0, 6).map((v) => `<li><a href="#/videos/${v.id}">
+        ${d.needShorts.videos.slice(0, 6).map((v) => `<li><a href="${videoHref(v)}">
           <span class="un-title">${esc(v.title)}</span>
           ${statusPill(v.status)}
           <span class="muted nowrap">${v.shorts_count}/${d.needShorts.target} Shorts</span></a></li>`).join('')}
@@ -142,7 +145,7 @@ async function renderDashboard() {
       <h2>${icon('zap')}Up next</h2>
       <ul class="up-next">
         ${d.upNext.map((u) => `
-          <li><a href="#/videos/${u.id}">
+          <li><a href="${videoHref(u)}">
             ${statusPill(u.status)}
             <span class="un-title">${esc(u.title)}</span>
             <span class="un-todo ${u.brief_complete ? '' : 'warn'}">${esc(u.todo)}${u.open > 1 ? ` <span class="muted">+${u.open - 1} more</span>` : ''}</span>
@@ -209,7 +212,7 @@ function scheduleCard(sc) {
       <div class="meter-top"><span>${label}</span><strong>${have}<span class="muted">/${want}</span></strong></div>
       <div class="bar"><i style="width:${want ? Math.min(100, (have / want) * 100) : 0}%;background:${have >= want ? '#10b981' : '#f59e0b'}"></i></div>
     </div>`;
-  const row = (v) => `<li><a href="#/videos/${v.id}">
+  const row = (v) => `<li><a href="${videoHref(v)}">
       <span class="pub-date ${v.overdue ? 'late' : ''}">${fmtDate(v.publish_date)}</span>
       <span class="un-title">${esc(v.title)}</span>${shortBadge(v)}${statusPill(v.status)}</a></li>`;
   return `<section class="card">
@@ -236,7 +239,7 @@ function videoTable(videos, { compact = false } = {}) {
     <tbody>
       ${videos.map((v) => `
         <tr${v.status === 'Published' ? ' class="is-published"' : ''}>
-          <td><a class="title-link" href="#/videos/${v.id}">${esc(v.title)}</a>${linkSub(v)}</td>
+          <td><a class="title-link" href="${videoHref(v)}">${esc(v.title)}</a>${linkSub(v)}</td>
           <td>${statusPill(v.status)}</td>
           <td class="nowrap">${publishBadge(v)}</td>
           <td>${prepCell(v)}</td>
@@ -256,7 +259,7 @@ function videoTable(videos, { compact = false } = {}) {
 function linkSub(v) {
   if (v.is_short) {
     return v.parent
-      ? `<div class="link-sub">→ <a href="#/videos/${v.parent.id}">${esc(v.parent.title)}</a>${v.link_warning ? ` <span class="warn" title="${esc(v.link_warning)}">⚠</span>` : ''}</div>`
+      ? `<div class="link-sub">→ <a href="${videoHref(v.parent)}">${esc(v.parent.title)}</a>${v.link_warning ? ` <span class="warn" title="${esc(v.link_warning)}">⚠</span>` : ''}</div>`
       : '<div class="link-sub warn">Not linked to a video</div>';
   }
   return v.shorts_count ? `<div class="link-sub">${v.shorts_count} Short${v.shorts_count === 1 ? '' : 's'}</div>` : '';
@@ -331,7 +334,12 @@ async function loadVideoList(params) {
 // ---------- video detail ----------
 
 async function renderVideoDetail(id) {
-  const v = await api(`/videos/${id}`);
+  const v = await api(`/videos/${encodeURIComponent(decodeURIComponent(id))}`);
+  // Show the current slug in the address bar, e.g. after a rename or when opened by id
+  if (v.slug && id !== v.slug) {
+    history.replaceState(null, '', videoHref(v));
+    lastPath = videoHref(v);
+  }
   const styles = v.styles.map((s) => STYLES.find((x) => x.id === s.id)).filter(Boolean);
   view.innerHTML = `
     <a class="back" href="#/videos">${icon('chevronLeft')}Videos</a>
@@ -344,7 +352,7 @@ async function renderVideoDetail(id) {
             : `<button class="link" data-edit-video="${v.id}">Set a publish date</button>`}
           <span class="muted">· Created ${timeAgo(v.created_at)} · updated ${timeAgo(v.updated_at)}</span></p>
         ${v.is_short ? `<p class="sub link-line">${v.parent
-          ? `Promotes <a href="#/videos/${v.parent.id}">${esc(v.parent.title)}</a> ${statusPill(v.parent.status)}${v.link_warning ? ` <span class="warn">⚠ ${esc(v.link_warning)}</span>` : ''}`
+          ? `Promotes <a href="${videoHref(v.parent)}">${esc(v.parent.title)}</a> ${statusPill(v.parent.status)}${v.link_warning ? ` <span class="warn">⚠ ${esc(v.link_warning)}</span>` : ''}`
           : `<span class="warn">Not linked to a full-length video.</span> <button class="link" data-edit-video="${v.id}">Link it</button>`}</p>` : ''}
       </div>
       <div class="head-actions">
@@ -405,7 +413,7 @@ function shortsCard(v) {
       ${SETTINGS.shorts_tag_id ? `<button class="btn primary sm" data-new-short-for="${v.id}">${icon('plus')}New Short from this video</button>` : ''}
     </div>
     ${v.shorts.length ? `<ul class="shorts-list">${v.shorts.map((s) => `
-      <li><a href="#/videos/${s.id}">
+      <li><a href="${videoHref(s)}">
         <span class="short-badge">S</span>
         <span class="un-title">${esc(s.title)}</span>
         ${statusPill(s.status)}
@@ -445,7 +453,7 @@ function briefCard(v) {
           <span>${label}${req ? ' <em>required</em>' : ''}</span>
           ${type === 'input'
             ? `<input name="${key}" value="${esc(b[key])}" placeholder="${esc(ph)}" autocomplete="off" />`
-            : `<textarea name="${key}" rows="${key === 'title_options' ? 3 : 2}" placeholder="${esc(ph)}">${esc(b[key])}</textarea>`}
+            : `<textarea name="${key}" rows="${{ hook: 4, title_options: 3, thumbnail: 4, notes: 8 }[key] ?? 2}" placeholder="${esc(ph)}">${esc(b[key])}</textarea>`}
         </label>
         ${key === 'keywords' && keywords.length ? `<div class="chips kw">${keywords.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div>` : ''}
         ${key === 'title_options' && titles.length ? `<ul class="title-options">${titles.map((t) => `
@@ -580,7 +588,7 @@ async function renderCalendar() {
 
   const item = (v) => `
     <a class="cal-item ${STATUS_CLASS[v.status]} ${v.overdue ? 'late' : ''} ${v.status === 'Published' ? 'pub' : ''} ${v.link_warning ? 'link-warn' : ''}"
-       href="#/videos/${v.id}" draggable="true" data-drag-video="${v.id}"
+       href="${videoHref(v)}" draggable="true" data-drag-video="${v.id}"
        title="${esc(v.title)} · ${esc(v.status)}${v.overdue ? ' · overdue' : ''}${v.parent ? ` · promotes “${esc(v.parent.title)}”` : ''}${v.link_warning ? ` · ⚠ ${esc(v.link_warning)}` : ''}">
       <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${v.parent ? '<span class="link-mark" aria-label="linked">↗</span>' : ''}${shortBadge(v)}</a>`;
 
@@ -629,7 +637,7 @@ async function renderCalendar() {
           <p class="muted small-note">Past their date and not published. Drag to a new day.</p>
           <div class="cal-unscheduled cal-overdue">
             ${data.overdue.map((v) => `
-              <a class="cal-item late ${STATUS_CLASS[v.status]}" href="#/videos/${v.id}" draggable="true" data-drag-video="${v.id}">
+              <a class="cal-item late ${STATUS_CLASS[v.status]}" href="${videoHref(v)}" draggable="true" data-drag-video="${v.id}">
                 <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${shortBadge(v)}</a>
               <span class="muted small od-date">was ${fmtDate(v.publish_date, { day: 'numeric', month: 'short' })}</span>`).join('')}
           </div>` : ''}
@@ -637,7 +645,7 @@ async function renderCalendar() {
         <p class="muted small-note">Unpublished videos without a date. Drag one onto the calendar.</p>
         <div class="cal-unscheduled">
           ${data.unscheduled.map((v) => `
-            <a class="cal-item ${STATUS_CLASS[v.status]}" href="#/videos/${v.id}" draggable="true" data-drag-video="${v.id}">
+            <a class="cal-item ${STATUS_CLASS[v.status]}" href="${videoHref(v)}" draggable="true" data-drag-video="${v.id}">
               <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${shortBadge(v)}</a>`).join('')
             || '<p class="muted small">Everything has a date.</p>'}
         </div>
@@ -881,7 +889,7 @@ videoForm.addEventListener('submit', async (e) => {
       : await api('/videos', { method: 'POST', body });
     videoDialog.close();
     toast(editingVideoId ? 'Video saved' : 'Video created');
-    if (!editingVideoId) location.hash = `#/videos/${saved.id}`;
+    if (!editingVideoId) location.hash = `${videoHref(saved)}`;
     else router();
   } catch (err) {
     $('#video-form-error').textContent = err.message;

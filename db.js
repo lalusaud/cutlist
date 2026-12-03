@@ -169,3 +169,40 @@ if (!db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'paren
   db.exec('ALTER TABLE videos ADD COLUMN parent_id INTEGER REFERENCES videos(id) ON DELETE SET NULL');
 }
 db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('shorts_per_video', '2')").run();
+
+// ---------- video addresses ----------
+// slug: the video's address in the app (#/videos/<slug>), made from its title.
+// video_slugs keeps every slug a video has had, so old links still work after a rename.
+if (!db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'slug')) {
+  db.exec('ALTER TABLE videos ADD COLUMN slug TEXT');
+}
+db.exec(`CREATE TABLE IF NOT EXISTS video_slugs (
+  slug     TEXT PRIMARY KEY,
+  video_id INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE
+)`);
+
+export function slugify(text) {
+  const s = String(text).toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '')
+    .trim().replace(/[\s_-]+/g, '-').slice(0, 60).replace(/^-+|-+$/g, '');
+  return s || 'video';
+}
+
+// Give a video the slug for its title (adding -2, -3… if another video has used it) and remember it.
+export function setVideoSlug(id, title) {
+  let base = slugify(title);
+  if (/^\d+$/.test(base)) base = `video-${base}`; // plain numbers are video ids
+  let slug = base;
+  for (let i = 2; db.prepare('SELECT 1 FROM video_slugs WHERE slug = ? AND video_id != ?').get(slug, id); i++) slug = `${base}-${i}`;
+  db.prepare('UPDATE videos SET slug = ? WHERE id = ?').run(slug, id);
+  db.prepare('INSERT OR IGNORE INTO video_slugs (slug, video_id) VALUES (?, ?)').run(slug, id);
+  return slug;
+}
+
+// A video id from an address: a slug (current or old) or a plain id.
+export function findVideoId(ref) {
+  const row = db.prepare('SELECT video_id FROM video_slugs WHERE slug = ?').get(String(ref));
+  if (row) return row.video_id;
+  return /^\d+$/.test(String(ref)) ? Number(ref) : null;
+}
+
+for (const v of db.prepare('SELECT id, title FROM videos WHERE slug IS NULL').all()) setVideoSlug(v.id, v.title);
