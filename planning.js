@@ -1,5 +1,6 @@
 // Video briefs and checklists.
 import { db, STATUSES } from './db.js';
+import { scopeMissing, syncStrategyItems } from './strategies.js';
 
 export const BRIEF_FIELDS = ['audience', 'hook', 'keywords', 'title_options', 'thumbnail', 'cta', 'notes'];
 export const BRIEF_REQUIRED = ['audience', 'hook'];
@@ -29,15 +30,16 @@ export function saveBrief(videoId, body) {
   return getBrief(videoId);
 }
 
-// A video may only leave the Idea stage once its brief has an audience and a hook.
+// A video may only leave the Idea stage once it is scoped: a strategy picked, its
+// questions answered, and a brief with an audience and a hook.
 export function assertCanUseStatus(videoId, status) {
   if (status === 'Idea') return;
-  const brief = videoId ? getBrief(videoId) : emptyBrief();
-  if (!briefComplete(brief)) {
-    const err = new Error('Fill in the brief (who it is for and the hook) before moving this video past Idea.');
-    err.status = 400;
-    err.code = 'BRIEF_REQUIRED';
-    throw err;
+  const fail = (message, code) => { const err = new Error(message); err.status = 400; err.code = code; throw err; };
+  const video = videoId ? db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId) : null;
+  const missing = scopeMissing(video);
+  if (missing.length) fail(`${missing[0]} before moving this video past Idea.`, 'SCOPE_REQUIRED');
+  if (!briefComplete(videoId ? getBrief(videoId) : emptyBrief())) {
+    fail('Fill in the brief (who it is for and the hook) before moving this video past Idea.', 'BRIEF_REQUIRED');
   }
 }
 
@@ -74,14 +76,16 @@ export function syncChecklist(videoId) {
       }
     }
   }
+  syncStrategyItems(videoId);
 }
 
 const stageIndex = (s) => STATUSES.indexOf(s);
 
 export function getChecklist(videoId) {
   return db.prepare(`
-    SELECT i.id, i.stage, i.text, i.done, i.done_at, i.template_id, t.name AS template_name
+    SELECT i.id, i.stage, i.text, i.done, i.done_at, i.template_id, t.name AS template_name, i.strategy_id, s.name AS strategy_name
     FROM video_checklist_items i LEFT JOIN checklist_templates t ON t.id = i.template_id
+    LEFT JOIN strategies s ON s.id = i.strategy_id
     WHERE i.video_id = ?
   `).all(videoId)
     .map((i) => ({ ...i, done: !!i.done }))

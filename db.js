@@ -206,3 +206,127 @@ export function findVideoId(ref) {
 }
 
 for (const v of db.prepare('SELECT id, title FROM videos WHERE slug IS NULL').all()) setVideoSlug(v.id, v.title);
+
+// ---------- strategies ----------
+// A strategy says why a video is made and who it's for. Each video picks a main strategy
+// (strategy_id) and an optional second one (strategy2_id). A strategy adds scoping
+// questions to the brief and steps to the checklist.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS strategies (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    goal       TEXT NOT NULL DEFAULT '',
+    summary    TEXT NOT NULL DEFAULT '',
+    measure    TEXT NOT NULL DEFAULT '',
+    position   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS strategy_questions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    text        TEXT NOT NULL,
+    position    INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS strategy_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    strategy_id INTEGER NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+    stage       TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    position    INTEGER NOT NULL DEFAULT 0
+  );
+
+  -- A video's answers to its strategies' questions.
+  CREATE TABLE IF NOT EXISTS video_strategy_answers (
+    video_id    INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    question_id INTEGER NOT NULL REFERENCES strategy_questions(id) ON DELETE CASCADE,
+    answer      TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (video_id, question_id)
+  );
+`);
+{
+  const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+  if (!cols('videos').includes('strategy_id')) {
+    db.exec('ALTER TABLE videos ADD COLUMN strategy_id INTEGER REFERENCES strategies(id) ON DELETE SET NULL');
+    db.exec('ALTER TABLE videos ADD COLUMN strategy2_id INTEGER REFERENCES strategies(id) ON DELETE SET NULL');
+  }
+  // Checklist items a strategy added carry its id, so they can follow the strategy.
+  if (!cols('video_checklist_items').includes('strategy_id')) {
+    db.exec('ALTER TABLE video_checklist_items ADD COLUMN strategy_id INTEGER REFERENCES strategies(id) ON DELETE SET NULL');
+  }
+}
+
+// Starter strategies, the first time this feature runs.
+if (db.prepare('SELECT COUNT(*) AS n FROM strategies').get().n === 0) {
+  const starters = [
+    ['Wide reach', 'New viewers',
+      'A broad topic anyone cares about. A curiosity-gap title and thumbnail, no jargon in the first 30 seconds, and the payoff early.',
+      'Impressions, and views from Browse and Suggested',
+      ['Why would someone with no interest in AI click this?', 'What is the curiosity gap in the title and thumbnail?'],
+      [['Scripting', 'No jargon in the first 30 seconds'], ['Editing', 'Title and thumbnail checked with someone outside AI'],
+        ['Published', 'Noted impressions and click-through rate after 48 hours']]],
+    ['Search / evergreen', 'Steady views from search',
+      'Answers a question people type into YouTube. The exact phrase goes in the title and first line, and nothing dates it.',
+      'Views from YouTube search after 30 days',
+      ['What exact phrase will people type?', 'Which related questions will the video also answer?'],
+      [['Scripting', 'The search question is answered in the first 30 seconds'], ['Editing', 'Search phrase in the title and the first line of the description'],
+        ['Editing', 'No dates or "new" in the title'], ['Published', 'Checked views from YouTube search after 30 days']]],
+    ['Niche target', 'The right viewers',
+      'Made for one clear kind of viewer: their words, their setup, their level.',
+      'Watch time, and subscribers per 1,000 views',
+      ['Describe the one viewer: who they are and what they already know.', 'What words do they use for this problem?'],
+      [['Scripting', "Script uses the viewer's own words"], ['Editing', 'Title names the viewer or their setup'],
+        ['Published', 'Checked subscribers per 1,000 views']]],
+    ['Problem → solution', 'Usefulness',
+      'One problem, a fix you have tested, and the result shown on screen.',
+      'Average view duration, and saves',
+      ['What is the one problem?', 'What is the fix, and how will you show that it works?'],
+      [['Scripting', 'Problem stated in the first 15 seconds'], ['Filming', 'The result is shown on screen, not just described'],
+        ['Published', 'Checked average view duration']]],
+    ['Perspective shift', 'Authority',
+      'Shows that something most people believe is wrong or incomplete, and proves it.',
+      'Comments and shares',
+      ['What do most people believe?', 'What is actually true, and what proof will you show?'],
+      [['Scripting', 'The common belief is stated fairly before it is challenged'], ['Scripting', 'Proof planned for the turn'],
+        ['Published', 'Checked comments and shares']]],
+    ['Proof / trust', 'Credibility',
+      'Real tests with real numbers, run on camera, including what disappointed.',
+      'Returning viewers',
+      ['What will you test live?', 'Which number proves it?', 'What disappointed you?'],
+      [['Filming', 'Tests recorded live, with the numbers on screen'], ['Editing', 'The disappointing result is kept in'],
+        ['Published', 'Checked returning viewers']]],
+    ['Open question', 'Engagement',
+      'Ends on a real question viewers want to answer in the comments.',
+      'Comments per 1,000 views',
+      ['What question do you end on?', 'Why will viewers want to answer it?'],
+      [['Scripting', 'The question is set up earlier in the video'], ['Editing', 'Question on screen in the last 10 seconds'],
+        ['Published', 'Question pinned as a comment'], ['Published', 'Replied to the first answers']]],
+    ['Series / binge', 'Session time',
+      'One part of a set, so viewers go straight on to the next.',
+      'Views from end screens and playlists',
+      ['Which series is this, and which part?', 'What comes next, and why will they want it?'],
+      [['Editing', 'End screen points to the next part'], ['Editing', 'Added to the series playlist'],
+        ['Published', 'Checked views from end screens and playlists']]],
+    ['Shorts funnel', 'Subscribers',
+      'Shorts that lead viewers to a long video.',
+      'Views from Shorts to the long video',
+      ['Which long video does this lead to?', 'What is left unanswered, so viewers click through?'],
+      [['Editing', 'Related video link set'], ['Published', 'Checked views from Shorts to the long video']]],
+    ['Timely / trend', 'A fast spike',
+      'A quick take on news or a new release while people are searching for it.',
+      'Views in the first 48 hours',
+      ['What is the news or release, and when did it happen?', 'What do you add that others will not?'],
+      [['Scripting', 'Planned to publish within 48 hours of the news'], ['Editing', 'The news is named in the title'],
+        ['Published', 'Checked views in the first 48 hours']]],
+  ];
+  const addS = db.prepare('INSERT INTO strategies (name, goal, summary, measure, position) VALUES (?, ?, ?, ?, ?)');
+  const addQ = db.prepare('INSERT INTO strategy_questions (strategy_id, text, position) VALUES (?, ?, ?)');
+  const addI = db.prepare('INSERT INTO strategy_items (strategy_id, stage, text, position) VALUES (?, ?, ?, ?)');
+  starters.forEach(([name, goal, summary, measure, questions, items], p) => {
+    const id = addS.run(name, goal, summary, measure, p).lastInsertRowid;
+    questions.forEach((q, i) => addQ.run(id, q, i));
+    items.forEach(([stage, text], i) => addI.run(id, stage, text, i));
+  });
+}

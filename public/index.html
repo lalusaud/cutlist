@@ -42,7 +42,15 @@
           <input type="date" name="publish_date" />
         </label>
       </div>
-      <small class="form-hint">A video moves past Idea once its brief says who it's for and the hook. The publish date puts it on the Calendar.</small>
+      <div class="row-2">
+        <label>Main strategy
+          <select name="strategy_id"></select>
+        </label>
+        <label>Second strategy
+          <select name="strategy2_id"></select>
+        </label>
+      </div>
+      <small class="form-hint">A video moves past Idea once it has a strategy with its questions answered, and a brief that says who it's for and the hook. The publish date puts it on the Calendar.</small>
       <fieldset>
         <legend>Tags</legend>
         <div id="tag-picker" class="tag-picker"></div>
@@ -152,6 +160,40 @@
       <div class="dialog-actions">
         <button type="button" class="btn ghost" data-close>Cancel</button>
         <button type="submit" class="btn primary">Save checklist</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="strategy-dialog" class="wide">
+    <form id="strategy-form" method="dialog">
+      <h2 id="strategy-dialog-title">New strategy</h2>
+      <div class="row-2">
+        <label>Name
+          <input name="name" required maxlength="60" placeholder="e.g. Open question" autocomplete="off" />
+        </label>
+        <label>Goal
+          <input name="goal" maxlength="60" placeholder="e.g. Engagement" autocomplete="off" />
+        </label>
+      </div>
+      <label>How it works
+        <textarea name="summary" rows="2" maxlength="600" placeholder="The approach in a sentence or two"></textarea>
+      </label>
+      <label>Measure
+        <input name="measure" maxlength="200" placeholder="The YouTube number that shows it worked, e.g. Comments per 1,000 views" autocomplete="off" />
+      </label>
+      <label>Questions
+        <textarea name="questions" rows="4" placeholder="One question per line"></textarea>
+        <small>Each video with this strategy answers these before it leaves Idea. Rewording a question keeps the answers videos already gave.</small>
+      </label>
+      <fieldset>
+        <legend>Checklist steps</legend>
+        <div id="strategy-steps" class="strategy-steps"></div>
+        <small>Added to the checklist of every video with this strategy, under their stage. Ticked steps stay on a video if you remove them here.</small>
+      </fieldset>
+      <p class="form-error" id="strategy-form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save strategy</button>
       </div>
     </form>
   </dialog>

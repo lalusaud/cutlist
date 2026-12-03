@@ -63,9 +63,10 @@ let STATUSES = [];
 let TAGS = [];
 let STYLES = [];
 let TEMPLATES = [];
+let STRATEGIES = [];
 let SETTINGS = {};
 async function loadLookups() {
-  [STATUSES, TAGS, STYLES, SETTINGS] = await Promise.all([api('/statuses'), api('/tags'), api('/styles'), api('/settings')]);
+  [STATUSES, TAGS, STYLES, SETTINGS, STRATEGIES] = await Promise.all([api('/statuses'), api('/tags'), api('/styles'), api('/settings'), api('/strategies')]);
 }
 
 // ---------- router ----------
@@ -239,7 +240,7 @@ function videoTable(videos, { compact = false } = {}) {
     <tbody>
       ${videos.map((v) => `
         <tr${v.status === 'Published' ? ' class="is-published"' : ''}>
-          <td><a class="title-link" href="${videoHref(v)}">${esc(v.title)}</a>${linkSub(v)}</td>
+          <td><a class="title-link" href="${videoHref(v)}">${esc(v.title)}</a>${strategySub(v)}${linkSub(v)}</td>
           <td>${statusPill(v.status)}</td>
           <td class="nowrap">${publishBadge(v)}</td>
           <td>${prepCell(v)}</td>
@@ -265,11 +266,19 @@ function linkSub(v) {
   return v.shorts_count ? `<div class="link-sub">${v.shorts_count} Short${v.shorts_count === 1 ? '' : 's'}</div>` : '';
 }
 
+// The video's strategies, under its title in tables.
+function strategySub(v) {
+  const names = [v.strategy, v.strategy2].filter(Boolean).map((s) => esc(s.name));
+  return names.length ? `<div class="strategy-sub">${icon('target')}${names.join(' · ')}</div>` : '';
+}
+
 function prepCell(v) {
   const p = v.checklist_progress;
-  const brief = v.brief_complete
-    ? '<span class="prep ok" title="Brief is ready">Brief ✓</span>'
-    : '<span class="prep warn" title="Brief needs an audience and a hook">Brief ✗</span>';
+  const brief = v.scope_missing.length
+    ? `<span class="prep warn" title="${esc(v.scope_missing[0])}">Scope ✗</span>`
+    : v.brief_complete
+      ? '<span class="prep ok" title="Strategy and brief are ready">Brief ✓</span>'
+      : '<span class="prep warn" title="Brief needs an audience and a hook">Brief ✗</span>';
   const stage = p.stage_total
     ? `<span class="prep ${p.stage_done === p.stage_total ? 'ok' : ''}" title="Checklist for the ${esc(v.status)} stage">${p.stage_done}/${p.stage_total}</span>`
     : '';
@@ -305,6 +314,8 @@ async function renderVideos() {
       <select name="style"><option value="">All styles</option>
         ${groupStyles(STYLES).filter((grp) => grp.items.length).map((grp) => `<optgroup label="${grp.label}">
           ${grp.items.map((s) => `<option value="${s.id}" ${String(s.id) === f.style ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+      <select name="strategy"><option value="">All strategies</option>
+        ${STRATEGIES.map((s) => `<option value="${s.id}" ${String(s.id) === f.strategy ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
     </form>
     <section class="card flush" id="video-list"></section>`;
 
@@ -364,13 +375,16 @@ async function renderVideoDetail(id) {
     <nav class="stage-bar" aria-label="Stage">
       ${STATUSES.map((st, i) => {
         const cur = STATUSES.indexOf(v.status);
-        const locked = !v.brief_complete && st !== 'Idea';
+        const locked = (!v.brief_complete || v.scope_missing.length > 0) && st !== 'Idea';
+        const why = v.scope_missing[0] ?? 'Write the brief first (who it is for and the hook)';
         return `<button class="stage-step ${STATUS_CLASS[st]} ${i < cur ? 'past' : ''} ${i === cur ? 'current' : ''}"
           data-set-status="${esc(st)}" ${i === cur ? 'aria-current="step" disabled' : ''}
-          title="${locked ? 'Write the brief first (who it is for and the hook)' : `Move to ${esc(st)}`}">
+          title="${locked ? esc(why) : `Move to ${esc(st)}`}">
           <span class="dot"></span>${esc(st)}${locked && i > cur ? ' <span class="lock" aria-hidden="true">🔒</span>' : ''}</button>`;
       }).join('')}
     </nav>
+
+    ${strategyCard(v)}
 
     <div class="detail-grid">
       ${briefCard(v)}
@@ -427,6 +441,53 @@ function shortsCard(v) {
 }
 
 // ---------- brief ----------
+
+// ---------- strategy ----------
+
+const strategyOptions = (selected, none) => `<option value="">${none}</option>` +
+  STRATEGIES.map((s) => `<option value="${s.id}" ${s.id === selected ? 'selected' : ''}>${esc(s.name)}${s.goal ? ` — ${esc(s.goal)}` : ''}</option>`).join('');
+
+// The first step for every video: why it's made and who it's for. The strategies'
+// questions scope the content before it leaves Idea.
+function strategyCard(v) {
+  const open = v.scope.flatMap((s) => s.questions).filter((q) => !q.answer.trim()).length;
+  const badge = !v.strategy ? '<span class="badge warn">Pick a strategy</span>'
+    : open ? `<span class="badge warn">${open} question${open === 1 ? '' : 's'} to answer</span>`
+    : '<span class="badge ok">Scoped</span>';
+  return `<section class="card strategy-card">
+    <div class="card-head">
+      <h2>${icon('target')}Strategy</h2>
+      ${badge}
+    </div>
+    <form id="scope-form" class="scope-form">
+      <div class="row-2">
+        <label><span>Main strategy <em>required</em></span>
+          <select name="strategy_id">${strategyOptions(v.strategy?.id, 'Choose a strategy…')}</select></label>
+        <label><span>Second strategy</span>
+          <select name="strategy2_id">${strategyOptions(v.strategy2?.id, 'None')}</select></label>
+      </div>
+      ${v.scope.map((sc) => {
+        const s = STRATEGIES.find((x) => x.id === sc.id) ?? sc;
+        return `<div class="scope-block">
+          <div class="scope-head">
+            <strong>${esc(sc.name)}</strong>
+            ${sc.goal ? `<span class="goal-chip">${esc(sc.goal)}</span>` : ''}
+            <span class="muted small">${sc.main ? 'main' : 'second'}</span>
+          </div>
+          ${s.summary ? `<p class="muted scope-summary">${esc(s.summary)}</p>` : ''}
+          ${sc.questions.map((q) => `
+            <label><span>${esc(q.text)}</span>
+              <textarea name="q_${q.id}" rows="2">${esc(q.answer)}</textarea></label>`).join('')}
+          ${s.measure ? `<p class="scope-measure">${icon('activity')}<span>Measure: ${esc(s.measure)}</span></p>` : ''}
+        </div>`;
+      }).join('')}
+      ${v.strategy ? `<div class="brief-actions">
+        <span class="muted small-note" id="scope-state">${open ? 'Answer these before the video leaves Idea' : 'Strategy questions answered'}</span>
+        <button class="btn primary sm" disabled>Save answers</button>
+      </div>` : '<p class="muted small-note">Pick the strategy first: it decides the questions that scope this video and adds its steps to the checklist.</p>'}
+    </form>
+  </section>`;
+}
 
 const BRIEF_UI = [
   ['audience', 'Who is it for?', 'input', 'e.g. Mac developers who want to run models offline', true],
@@ -493,7 +554,7 @@ function checklistCard(v) {
         <ul class="cl-items">
           ${items.map((i) => `
             <li class="${i.done ? 'done' : ''}">
-              <label><input type="checkbox" data-check-item="${i.id}" ${i.done ? 'checked' : ''} /><span>${esc(i.text)}</span></label>
+              <label><input type="checkbox" data-check-item="${i.id}" ${i.done ? 'checked' : ''} /><span>${esc(i.text)}${i.strategy_name ? ` <em class="cl-src" title="Added by the ${esc(i.strategy_name)} strategy">${esc(i.strategy_name)}</em>` : ''}</span></label>
               <button class="icon-btn" data-delete-item="${i.id}" title="Remove from this video" aria-label="Remove item">${icon('x')}</button>
             </li>`).join('')}
         </ul>
@@ -502,7 +563,7 @@ function checklistCard(v) {
         </form>
       </div>`;
     }).join('')}
-    <p class="muted small-note cl-foot">Items come from the checklists in <a href="#/settings">Settings</a>; anything you add here is for this video only.</p>
+    <p class="muted small-note cl-foot">Items come from the checklists and strategies in <a href="#/settings">Settings</a>; anything you add here is for this video only.</p>
   </section>`;
 }
 
@@ -510,6 +571,23 @@ let currentVideo = null;
 
 function bindVideoDetail(v) {
   currentVideo = v;
+  const scope = $('#scope-form');
+  const scopeBody = () => {
+    const fd = new FormData(scope);
+    const answers = Object.fromEntries([...fd].filter(([k]) => k.startsWith('q_')).map(([k, val]) => [k.slice(2), val]));
+    return { strategy_id: Number(fd.get('strategy_id')) || null, strategy2_id: Number(fd.get('strategy2_id')) || null, answers };
+  };
+  const saveScope = async (msg) => {
+    try { await api(`/videos/${v.id}/scope`, { method: 'PUT', body: scopeBody() }); toast(msg); router(); }
+    catch (err) { toast(err.message, 'err'); }
+  };
+  scope.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') saveScope('Strategy updated'); });
+  scope.addEventListener('input', (e) => {
+    if (e.target.tagName !== 'TEXTAREA') return;
+    scope.querySelector('.brief-actions button').disabled = false;
+    $('#scope-state').textContent = 'Unsaved changes';
+  });
+  scope.addEventListener('submit', (e) => { e.preventDefault(); saveScope('Answers saved'); });
   const form = $('#brief-form');
   const save = form.querySelector('.brief-actions button');
   form.addEventListener('input', () => { save.disabled = false; $('#brief-state').textContent = 'Unsaved changes'; });
@@ -732,6 +810,28 @@ async function renderSettings() {
 
     <section class="card">
       <div class="card-head">
+        <h2>${icon('target')}Strategies</h2>
+        <button class="btn primary sm" data-new-strategy>${icon('plus')}New strategy</button>
+      </div>
+      <p class="muted small-note">Why a video is made and who it's for. Each video picks a main strategy and an optional second one; their questions scope the video before it leaves Idea, and their steps are added to its checklist.</p>
+      ${STRATEGIES.length ? `<ul class="template-list strategy-list">
+        ${STRATEGIES.map((s) => `
+          <li>
+            <div class="tpl-main">
+              <div class="tpl-title"><strong>${esc(s.name)}</strong>${s.goal ? ` <span class="goal-chip">${esc(s.goal)}</span>` : ''}</div>
+              ${s.summary ? `<div class="muted small">${esc(s.summary)}</div>` : ''}
+              <div class="muted small tpl-meta">${s.questions.length} question${s.questions.length === 1 ? '' : 's'} · ${s.items.length} step${s.items.length === 1 ? '' : 's'} · on ${s.video_count} video${s.video_count === 1 ? '' : 's'}${s.measure ? ` · Measure: ${esc(s.measure)}` : ''}</div>
+            </div>
+            <div class="tpl-actions">
+              <button class="icon-action" data-edit-strategy="${s.id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
+              <button class="icon-action danger" data-delete-strategy="${s.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
+            </div>
+          </li>`).join('')}
+      </ul>` : '<p class="muted">No strategies yet.</p>'}
+    </section>
+
+    <section class="card">
+      <div class="card-head">
         <h2>${icon('checklist')}Checklists</h2>
         <button class="btn primary sm" data-new-template>${icon('plus')}New checklist</button>
       </div>
@@ -839,6 +939,8 @@ async function openVideoDialog(video = null, defaults = {}) {
   videoForm.resources_path.value = video?.resources_path ?? '';
   videoForm.publish_date.value = video?.publish_date ?? defaults.publish_date ?? '';
   videoForm.status.innerHTML = STATUSES.map((s) => `<option ${s === (video?.status ?? 'Idea') ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  videoForm.strategy_id.innerHTML = strategyOptions(video?.strategy?.id ?? defaults.strategy_id, 'Choose a strategy…');
+  videoForm.strategy2_id.innerHTML = strategyOptions(video?.strategy2?.id, 'None');
 
   const selTags = new Set(video?.tags.map((t) => t.id) ?? defaults.tag_ids ?? []);
   $('#tag-picker').innerHTML = TAGS.map((t) => `
@@ -880,6 +982,8 @@ videoForm.addEventListener('submit', async (e) => {
     status: fd.get('status'),
     publish_date: fd.get('publish_date') || null,
     parent_id: $('#parent-wrap').hidden ? null : (Number(fd.get('parent_id')) || null),
+    strategy_id: Number(fd.get('strategy_id')) || null,
+    strategy2_id: Number(fd.get('strategy2_id')) || null,
     tag_ids: fd.getAll('tag_ids').map(Number),
     style_ids: fd.getAll('style_ids').map(Number),
   };
@@ -935,6 +1039,45 @@ templateForm.addEventListener('submit', async (e) => {
     toast('Checklist saved');
     router();
   } catch (err) { $('#template-form-error').textContent = err.message; }
+});
+
+// ---------- strategy dialog ----------
+
+const strategyDialog = $('#strategy-dialog');
+const strategyForm = $('#strategy-form');
+let editingStrategy = null;
+
+function openStrategyDialog(s = null) {
+  editingStrategy = s;
+  strategyForm.reset();
+  $('#strategy-dialog-title').textContent = s ? 'Edit strategy' : 'New strategy';
+  $('#strategy-form-error').textContent = '';
+  for (const f of ['name', 'goal', 'summary', 'measure']) strategyForm[f].value = s?.[f] ?? '';
+  strategyForm.questions.value = s ? s.questions.map((q) => q.text).join('\n') : '';
+  $('#strategy-steps').innerHTML = STATUSES.map((st) => `
+    <label><span class="status ${STATUS_CLASS[st]}">${esc(st)}</span>
+      <textarea name="steps_${esc(st)}" rows="2" placeholder="One step per line">${esc((s?.items ?? []).filter((i) => i.stage === st).map((i) => i.text).join('\n'))}</textarea>
+    </label>`).join('');
+  strategyDialog.showModal();
+  strategyForm.name.focus();
+}
+
+strategyForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(strategyForm);
+  const lines = (v) => String(v ?? '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const body = {
+    name: fd.get('name'), goal: fd.get('goal'), summary: fd.get('summary'), measure: fd.get('measure'),
+    questions: lines(fd.get('questions')),
+    items: STATUSES.flatMap((st) => lines(fd.get(`steps_${st}`)).map((text) => ({ stage: st, text }))),
+  };
+  try {
+    if (editingStrategy) await api(`/strategies/${editingStrategy.id}`, { method: 'PUT', body });
+    else await api('/strategies', { method: 'POST', body });
+    strategyDialog.close();
+    toast('Strategy saved');
+    router();
+  } catch (err) { $('#strategy-form-error').textContent = err.message; }
 });
 
 // ---------- style dialog ----------
@@ -1067,7 +1210,7 @@ previewDialog.addEventListener('close', () => ($('#preview-dialog-video').innerH
 // ---------- global click handling ----------
 
 document.addEventListener('click', async (e) => {
-  const el = e.target.closest('[data-new-video],[data-edit-video],[data-delete-video],[data-open-folder],[data-new-style],[data-edit-style],[data-delete-style],[data-reveal-style],[data-preview-style],[data-save-tag],[data-delete-tag],[data-close],[data-set-status],[data-use-title],[data-delete-item],[data-new-template],[data-edit-template],[data-delete-template],[data-new-video-on],[data-new-short-for]');
+  const el = e.target.closest('[data-new-video],[data-edit-video],[data-delete-video],[data-open-folder],[data-new-style],[data-edit-style],[data-delete-style],[data-reveal-style],[data-preview-style],[data-save-tag],[data-delete-tag],[data-close],[data-set-status],[data-use-title],[data-delete-item],[data-new-template],[data-edit-template],[data-delete-template],[data-new-strategy],[data-edit-strategy],[data-delete-strategy],[data-new-video-on],[data-new-short-for]');
   if (!el) return;
   const d = el.dataset;
   try {
@@ -1084,6 +1227,16 @@ document.addEventListener('click', async (e) => {
     }
     else if (d.deleteItem) {
       await api(`/checklist-items/${d.deleteItem}`, { method: 'DELETE' });
+      router();
+    }
+    else if ('newStrategy' in d) { await loadLookups(); openStrategyDialog(); }
+    else if (d.editStrategy) { await loadLookups(); openStrategyDialog(STRATEGIES.find((s) => s.id === Number(d.editStrategy))); }
+    else if (d.deleteStrategy) {
+      const s = STRATEGIES.find((x) => x.id === Number(d.deleteStrategy));
+      const used = s?.video_count ? ` ${s.video_count} video${s.video_count === 1 ? ' uses' : 's use'} it; their answers to its questions and its unticked steps are removed.` : '';
+      if (!confirm(`Delete the strategy "${s?.name}"?${used}`)) return;
+      await api(`/strategies/${d.deleteStrategy}`, { method: 'DELETE' });
+      toast('Strategy deleted');
       router();
     }
     else if ('newTemplate' in d) openTemplateDialog();

@@ -13,6 +13,7 @@ import {
 } from './planning.js';
 import { parseParentId, setParent, linkFields, shortsFor, videosNeedingShorts } from './shorts.js';
 import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes } from './schedule.js';
+import { parseStrategies, setStrategies, strategyFields, scopeFor, registerStrategyRoutes } from './strategies.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(root, 'public');
@@ -76,13 +77,14 @@ function hydrate(video) {
     brief_complete: briefComplete(getBrief(video.id)),
     checklist_progress: checklistProgress(video.id, video.status),
     ...linkFields(video),
+    ...strategyFields(video),
   };
 }
 
 function getVideo(id) {
   const v = db.prepare('SELECT * FROM videos WHERE id = ?').get(id);
   if (!v) throw new HttpError(404, 'Video not found');
-  return { ...hydrate(v), brief: getBrief(id), checklist: getChecklist(id), shorts: shortsFor(id).map(hydrate) };
+  return { ...hydrate(v), brief: getBrief(id), scope: scopeFor(v), checklist: getChecklist(id), shorts: shortsFor(id).map(hydrate) };
 }
 
 function validateVideo(body) {
@@ -91,7 +93,7 @@ function validateVideo(body) {
   const resources_path = String(body.resources_path ?? '').trim();
   const status = STATUSES.includes(body.status) ? body.status : 'Idea';
   const ids = (a) => (Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []);
-  return { title, resources_path, status, publish_date: parsePublishDate(body), parent_id: parseParentId(body), tagIds: ids(body.tag_ids), styleIds: ids(body.style_ids) };
+  return { title, resources_path, status, publish_date: parsePublishDate(body), parent_id: parseParentId(body), strategies: parseStrategies(body), tagIds: ids(body.tag_ids), styleIds: ids(body.style_ids) };
 }
 
 function setVideoStyles(videoId, styleIds) {
@@ -157,15 +159,15 @@ route('GET', '/api/dashboard', () => {
     FROM styles s LEFT JOIN video_styles vs ON vs.style_id = s.id
     GROUP BY s.id ORDER BY s.format DESC, count DESC, s.name
   `).all();
-  // Work waiting on each unpublished video: a missing brief, or open checklist items for its current stage.
+  // Work waiting on each unpublished video: missing scope or brief, or open checklist items for its current stage.
   const nextItem = db.prepare('SELECT text FROM video_checklist_items WHERE video_id = ? AND stage = ? AND done = 0 ORDER BY position, id LIMIT 1');
   const upNext = db.prepare("SELECT * FROM videos WHERE status != 'Published' ORDER BY updated_at DESC").all()
     .map((v) => {
       const h = hydrate(v);
       const p = h.checklist_progress;
-      const todo = !h.brief_complete ? 'Write the brief'
-        : p.stage_done < p.stage_total ? nextItem.get(v.id, v.status)?.text : null;
-      return todo ? { id: v.id, slug: v.slug, title: v.title, status: v.status, todo, open: p.stage_total - p.stage_done, brief_complete: h.brief_complete } : null;
+      const todo = h.scope_missing[0] ?? (!h.brief_complete ? 'Write the brief'
+        : p.stage_done < p.stage_total ? nextItem.get(v.id, v.status)?.text : null);
+      return todo ? { id: v.id, slug: v.slug, title: v.title, status: v.status, todo, open: p.stage_total - p.stage_done, brief_complete: h.brief_complete && !h.scope_missing.length } : null;
     })
     .filter(Boolean).slice(0, 8);
   const needsBrief = db.prepare('SELECT id FROM videos').all().filter((r) => !briefComplete(getBrief(r.id))).length;
@@ -183,6 +185,8 @@ route('GET', '/api/videos', (req, _p, url) => {
   const style = Number(url.searchParams.get('style')) || null;
   if (style) { where.push('EXISTS (SELECT 1 FROM video_styles vs WHERE vs.video_id = v.id AND vs.style_id = ?)'); args.push(style); }
   if (STATUSES.includes(status)) { where.push('v.status = ?'); args.push(status); }
+  const strategy = Number(url.searchParams.get('strategy')) || null;
+  if (strategy) { where.push('(v.strategy_id = ? OR v.strategy2_id = ?)'); args.push(strategy, strategy); }
   const sql = `SELECT v.* FROM videos v ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY v.updated_at DESC, v.id DESC`;
   return db.prepare(sql).all(...args).map(hydrate);
 });
@@ -196,6 +200,7 @@ route('POST', '/api/videos', async (req) => {
   const id = transaction(() => {
     const r = db.prepare('INSERT INTO videos (title, resources_path, status, publish_date) VALUES (?, ?, ?, ?)').run(v.title, v.resources_path, v.status, v.publish_date ?? null);
     setVideoSlug(Number(r.lastInsertRowid), v.title);
+    setStrategies(Number(r.lastInsertRowid), v.strategies);
     setVideoTags(r.lastInsertRowid, v.tagIds);
     setVideoStyles(r.lastInsertRowid, v.styleIds);
     syncChecklist(Number(r.lastInsertRowid));
@@ -208,8 +213,9 @@ route('POST', '/api/videos', async (req) => {
 route('PUT', '/api/videos/:id', async (req, { id }) => {
   const old = getVideo(Number(id));
   const v = validateVideo(await readJson(req));
-  if (v.status !== old.status) assertCanUseStatus(old.id, v.status);
   transaction(() => {
+    setStrategies(Number(id), v.strategies); // first, so the Idea check sees the new strategies
+    if (v.status !== old.status) assertCanUseStatus(old.id, v.status);
     db.prepare(`UPDATE videos SET title = ?, resources_path = ?, status = ?, publish_date = ?, updated_at = datetime('now') WHERE id = ?`)
       .run(v.title, v.resources_path, v.status, v.publish_date === undefined ? old.publish_date : v.publish_date, Number(id));
     if (v.title !== old.title) setVideoSlug(Number(id), v.title);
@@ -264,6 +270,7 @@ route('DELETE', '/api/tags/:id', (_r, { id }) => {
 });
 
 registerPlanningRoutes({ route, HttpError, readJson, transaction, getVideo });
+registerStrategyRoutes({ route, HttpError, readJson, transaction, getVideo, syncChecklist });
 registerScheduleRoutes({ route, HttpError, readJson, getVideo, hydrate });
 
 // ---------- styles ----------
