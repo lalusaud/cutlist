@@ -86,7 +86,7 @@ main > * { max-width: 1128px; }
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 18px 20px; margin-bottom: 18px; box-shadow: var(--shadow);
 }
-.card.flush { padding: 0; overflow: hidden; }
+.card.flush { padding: 0; overflow: hidden; overflow-x: auto; } /* wide tables scroll instead of being cut off */
 .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
 .card-head h2 { margin: 0; }
 .card-head a { color: var(--muted); text-decoration: none; font-size: 13px; }
@@ -174,7 +174,7 @@ table.videos { width: 100%; border-collapse: collapse; }
 .title-link:hover { color: var(--accent); }
 .row-actions { white-space: nowrap; text-align: right; }
 .folder {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 260px;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 190px;
   font: 12px ui-monospace, Menlo, monospace; color: var(--muted);
   background: none; border: 0; padding: 2px 0; cursor: pointer; text-align: left;
 }
@@ -675,3 +675,7 @@ dialog::backdrop { background: rgba(12, 12, 14, .38); backdrop-filter: blur(4px)
 .scope-form .row-2 > label, .scope-form select { min-width: 0; width: 100%; }
 dialog .row-2 > label { min-width: 0; }
 dialog .row-2 input, dialog .row-2 select { width: 100%; min-width: 0; box-sizing: border-box; }
+.videos .style-chip { white-space: normal; max-width: 130px; } /* long style names wrap so the table fits its card */
+/* When the table card is too narrow for folder paths, show just the folder icon (the path is in its tooltip). */
+.card.flush { container-type: inline-size; }
+@container (max-width: 1100px) { .videos .folder span { display: none; } }

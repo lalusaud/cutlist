@@ -288,7 +288,8 @@ function prepCell(v) {
 function folderCell(v) {
   if (!v.resources_path) return '<span class="muted">—</span>';
   return `<button class="folder ${v.folder_exists ? '' : 'missing'}" data-open-folder="${v.id}"
-            title="${v.folder_exists ? 'Open in Finder' : 'Folder not found on this computer'}">
+            title="${esc(v.resources_path)}
+${v.folder_exists ? 'Open in Finder' : 'Folder not found on this computer'}">
     ${icon('folder')}
     <span>${esc(v.resources_path)}</span></button>`;
 }
