@@ -1,0 +1,92 @@
+{
+  "name": "Block Stack Short",
+  "format": "short",
+  "preview": "block-stack-short-2cb47b.webm",
+  "theme": {
+    "reference": {
+      "analysed": "full 40-second vertical reel, one continuous take",
+      "summary": "One idea built as a physical tower: the presenter stacks labelled wooden blocks on a cutting mat, one block per step of the argument. Yellow blocks are the steps, a green block on top is the result you get, a red block on the side is the result you don't get yet. Each sentence repeats the stack so far and adds one block, so the viewer feels the idea grow."
+    },
+    "format": {
+      "aspect": "9:16",
+      "resolution": "1080x1920",
+      "length": "30–60 s",
+      "footage": "one continuous take of hands and blocks; the presenter can be soft-focus behind, or out of frame for a faceless channel"
+    },
+    "colors": {
+      "background": "#0d0d0f",
+      "step": "#f2cf2a",
+      "result": "#22a05a",
+      "missing": "#e0302b",
+      "mat": "#1c1f24",
+      "label": "#111111",
+      "stepEdge": "#c9a514",
+      "matLines": "#9aa3ad",
+      "captionBg": "#ffffff",
+      "captionText": "#111111"
+    },
+    "fonts": {
+      "blockLabel": "Inter Bold or SF Pro Bold, sentence case, black",
+      "caption": "a condensed sans such as Roboto Condensed or Barlow Condensed, sentence case"
+    },
+    "camera": {
+      "position": "table height, slightly below the top of the tower, looking along the mat",
+      "lens": "wide, so the grid lines run to a vanishing point behind the tower",
+      "focus": "locked on the blocks; the background falls off to a soft blur",
+      "movement": "none; the only motion is hands placing blocks and the presenter's gestures"
+    },
+    "set": {
+      "surface": "dark self-healing cutting mat with a white grid and crosshair marks",
+      "room": "dark, one soft key light from above-front, warm practical lights far behind",
+      "props": "matching wooden blocks, about 3 cm, in three colours"
+    },
+    "blocks": {
+      "labels": "1–2 words per block, added in the edit and tracked to the block face",
+      "steps": "yellow, stacked bottom to top in the order you say them",
+      "result": "green, placed on top when a step unlocks a result, then swapped for the next yellow step",
+      "missing": "red, starts on top as the result you don't get, then is knocked off to the side of the mat and stays in shot",
+      "finale": "the full tower stands in frame for the last 3 seconds"
+    },
+    "captions": {
+      "title": {
+        "position": "about 12% down, centred, over the opening shot only",
+        "style": "white rounded pill, black condensed text, one line, the promise of the video"
+      },
+      "narration": "no running subtitles; the block labels carry the key words"
+    },
+    "structure": [
+      {
+        "segment": "hook",
+        "to": "0:03",
+        "notes": "Title pill on screen. Place the first block and the red result on top: 'Even if you do X, you won't get Y.' Knock the red block off."
+      },
+      {
+        "segment": "build",
+        "to": "end - 0:06",
+        "notes": "Each beat: repeat the stack so far in one breath, add one yellow block, then set the green result block on top for a moment."
+      },
+      {
+        "segment": "payoff",
+        "to": "end - 0:03",
+        "notes": "Last block and the biggest result. Hands away; the tower stands alone."
+      },
+      {
+        "segment": "call to action",
+        "to": "end",
+        "notes": "One line, no new block."
+      }
+    ],
+    "transitions": [
+      "none: one continuous take"
+    ],
+    "pacing": {
+      "averageBeatSeconds": 6,
+      "energy": "calm, rhythmic and repetitive; each beat a little faster than the last"
+    },
+    "audio": {
+      "voiceOver": "the presenter's live voice, close mic",
+      "music": "none; the wooden click of each block is the sound design"
+    },
+    "fitsChannel": "Works for Shorts cut from long videos: stack the steps of the long video's idea, e.g. Prompt, Tokens, Numbers, Layers, Next word, with Answer as the green block."
+  }
+}
