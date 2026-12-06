@@ -77,6 +77,7 @@ const routes = {
   video: renderVideoDetail,
   settings: renderSettings,
   calendar: renderCalendar,
+  analytics: renderAnalytics,
 };
 
 let lastPath = null;
@@ -115,6 +116,7 @@ async function renderDashboard() {
   const inProgress = ['Scripting', 'Filming', 'Editing'].reduce((n, s) => n + (d.byStatus[s] || 0), 0);
   const maxTag = Math.max(1, ...d.byTag.map((t) => t.count));
   const maxStyle = Math.max(1, ...d.byStyle.map((s) => s.count));
+  const waiting = d.needResults.videos;
 
   view.innerHTML = `
     <header class="page-head">
@@ -127,6 +129,7 @@ async function renderDashboard() {
       <div class="stat"><span class="stat-ic s-film">${icon('loader')}</span><span>In progress</span><strong>${inProgress}</strong></div>
       <div class="stat"><span class="stat-ic s-pub">${icon('checkCircle')}</span><span>Published</span><strong>${d.byStatus.Published || 0}</strong></div>
       <div class="stat"><span class="stat-ic s-edit">${icon('brief')}</span><span>Need a brief</span><strong>${d.needsBrief}</strong></div>
+      <a class="stat" href="#/videos?results=open"><span class="stat-ic s-script">${icon('chart')}</span><span>Waiting for numbers</span><strong>${waiting.length}</strong></a>
     </section>
 
     ${scheduleCard(d.schedule)}
@@ -140,6 +143,17 @@ async function renderDashboard() {
           <span class="muted nowrap">${v.shorts_count}/${d.needShorts.target} Shorts</span></a></li>`).join('')}
       </ul>
       ${d.needShorts.videos.length > 6 ? `<p class="muted small">+${d.needShorts.videos.length - 6} more</p>` : ''}
+    </section>` : ''}
+
+    ${waiting.length ? `<section class="card">
+      <div class="card-head"><h2>${icon('chart')}Published, no numbers logged</h2><a href="#/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
+      <ul class="sched-list">
+        ${waiting.slice(0, 6).map((v) => `<li><a href="${videoHref(v)}">
+          <span class="pub-date ${v.publish_date ? '' : 'muted'}">${v.publish_date ? fmtDate(v.publish_date) : 'no date'}</span>
+          <span class="un-title">${esc(v.title)}</span>${shortBadge(v)}${statusPill(v.status)}
+          <span class="log-hint">${icon('chart')}Log numbers</span></a></li>`).join('')}
+      </ul>
+      ${waiting.length > 6 ? `<p class="muted small">+${waiting.length - 6} more</p>` : ''}
     </section>` : ''}
 
     ${d.upNext.length ? `<section class="card">
@@ -317,6 +331,8 @@ async function renderVideos() {
           ${grp.items.map((s) => `<option value="${s.id}" ${String(s.id) === f.style ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select>
       <select name="strategy"><option value="">All strategies</option>
         ${STRATEGIES.map((s) => `<option value="${s.id}" ${String(s.id) === f.strategy ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+      ${RESULTS_LABELS[f.results] ? `<button type="button" class="chip an-chip" data-clear-results title="Remove this filter">
+        ${esc(RESULTS_LABELS[f.results])} ${icon('x')}</button>` : ''}
     </form>
     <section class="card flush" id="video-list"></section>`;
 
@@ -329,6 +345,15 @@ async function renderVideos() {
   };
   form.addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(apply, e.target.type === 'search' ? 200 : 0); });
   form.addEventListener('submit', (e) => e.preventDefault());
+  // The results filter lives in the address only, so clearing it is a click, not a select.
+  form.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-clear-results]')) return;
+    const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
+    params.delete('results');
+    history.replaceState(null, '', `#/videos${params.size ? '?' + params : ''}`);
+    e.target.closest('[data-clear-results]').remove();
+    loadVideoList(params);
+  });
   await loadVideoList(new URLSearchParams(Object.entries(f).filter(([, v]) => v)));
 }
 
@@ -394,6 +419,8 @@ async function renderVideoDetail(id) {
 
     ${v.is_short ? '' : shortsCard(v)}
 
+    ${resultsCard(v)}
+
     <section class="card">
       <h2>${icon('folder')}Resources</h2>
       ${v.resources_path ? `
@@ -439,6 +466,175 @@ function shortsCard(v) {
           ? 'No Shorts linked yet. Cut a few from this video to send viewers here.'
           : 'Pick which tag marks a Short in <a href="#/settings">Settings → Posting goal</a> to link Shorts.'}</p>`}
   </section>`;
+}
+
+// ---------- results ----------
+
+// Mirrors metrics.js: the browser cannot import that module (it opens the SQLite file).
+const METRIC_FIELDS = ['views', 'ctr', 'avd', 'subs', 'comments', 'likes'];
+const METRIC_LABELS = { views: 'Views', ctr: 'CTR %', avd: 'Avg. view (min)', subs: 'Subs', comments: 'Comments', likes: 'Likes' };
+const STD_PERIODS = ['48h', '30d'];
+const PERIOD_LABELS = { '48h': '48 hours after publishing', '30d': '30 days after publishing' };
+const PERIOD_RE = /^[a-z0-9][a-z0-9 ._+-]{0,19}$/;
+const RESULTS_LABELS = { open: 'Waiting for numbers', done: 'Numbers logged' };
+// Below this a median is one video's good day, not a trend, so the page says so out loud.
+const MIN_SAMPLE = 3;
+// The API never lists custom checkpoints, so the ones seen this session are the ones offered.
+const SEEN_PERIODS = new Set();
+
+const hasNumbers = (m) => !!m && METRIC_FIELDS.some((f) => m[f] != null);
+const resultsBadge = (logged) => !logged ? '<span class="badge warn">Nothing logged</span>'
+  : logged === STD_PERIODS.length ? '<span class="badge ok">Both checkpoints logged</span>'
+  : `<span class="badge warn">${logged} of ${STD_PERIODS.length} logged</span>`;
+
+function resultsCard(v) {
+  const found = new Map((v.metrics || []).map((m) => [m.period, m]));
+  const periods = [...STD_PERIODS, ...[...found.keys()].filter((p) => !STD_PERIODS.includes(p))];
+  for (const p of periods) if (!STD_PERIODS.includes(p)) SEEN_PERIODS.add(p);
+  const logged = STD_PERIODS.filter((p) => hasNumbers(found.get(p))).length;
+  return `<section class="card results-card">
+    <div class="card-head">
+      <h2>${icon('chart')}Results</h2>
+      <span class="results-badge">${resultsBadge(logged)}</span>
+    </div>
+    <p class="muted small-note">The numbers you read off YouTube at each checkpoint; they feed <a href="#/analytics">Analytics</a>. Three videos logged is a trend, one is an anecdote.</p>
+    <div class="snap-list">${periods.map((p) => snapBlock(p, found.get(p), v.strategy?.measure || '')).join('')}</div>
+    <form class="snap-add">
+      <input name="period" placeholder="Add another checkpoint, e.g. 7d or 1 year…" autocomplete="off" maxlength="20" aria-label="Label for a new checkpoint" />
+      <button class="btn ghost sm">${icon('plus')}Add checkpoint</button>
+    </form>
+  </section>`;
+}
+
+function snapBlock(period, m, measure) {
+  const standard = STD_PERIODS.includes(period);
+  const data = hasNumbers(m);
+  const ph = measure ? `Measure: ${measure}` : 'What this checkpoint was for, in words';
+  return `<form class="snap-block${data ? ' has-data' : ''}" data-period="${esc(period)}">
+    <div class="snap-head">
+      <strong>${esc(period)}</strong>
+      <span class="muted small">${esc(standard ? PERIOD_LABELS[period] : 'custom checkpoint')}</span>
+      <span class="snap-state muted small"${data ? '' : ' hidden'}>${data ? `Last logged ${esc(timeAgo(m.noted_at))}` : ''}</span>
+      <span class="snap-saved muted small" aria-live="polite"></span>
+      ${standard ? '' : `<button type="button" class="icon-action danger" data-del-snapshot="${esc(period)}" title="Remove this checkpoint" aria-label="Remove the ${esc(period)} checkpoint">${icon('trash')}</button>`}
+    </div>
+    <div class="snap-grid">
+      ${METRIC_FIELDS.map((f) => `<label><span>${esc(METRIC_LABELS[f])}</span>
+        <input name="${f}" type="number" step="any" min="0" inputmode="decimal" autocomplete="off"
+          value="${esc(m?.[f] ?? '')}" placeholder="—" /></label>`).join('')}
+    </div>
+    <label class="snap-note"><span>Note</span>
+      <textarea name="note" rows="2" placeholder="${esc(ph)}">${esc(m?.note ?? '')}</textarea></label>
+  </form>`;
+}
+
+// Autosave, keyed per video + checkpoint. A pending edit is flushed before the page
+// changes: the last keystrokes before a click elsewhere must not vanish quietly.
+const pendingSaves = new Map();
+
+function queueSave(key, body, run, delay = 900) {
+  clearTimeout(pendingSaves.get(key)?.timer);
+  const timer = setTimeout(() => { pendingSaves.delete(key); run(body); }, delay);
+  pendingSaves.set(key, { body, run, timer });
+}
+
+function cancelSave(key) {
+  clearTimeout(pendingSaves.get(key)?.timer);
+  pendingSaves.delete(key);
+}
+
+function flushSaves() {
+  const waiting = [...pendingSaves.values()];
+  pendingSaves.clear();
+  for (const e of waiting) { clearTimeout(e.timer); e.run(e.body); }
+}
+window.addEventListener('hashchange', flushSaves);
+
+async function saveSnapshot(videoId, form, body) {
+  const state = form.querySelector('.snap-saved');
+  if (state) state.textContent = 'Saving…';
+  try {
+    const period = form.dataset.period;
+    const { metrics } = await api(`/videos/${videoId}/metrics/${encodeURIComponent(period)}`, { method: 'PUT', body });
+    patchSnapshot(form, metrics.find((row) => row.period === period));
+  } catch (err) {
+    // What they typed stays on screen; say what the server objected to instead of reloading over it.
+    if (state) state.textContent = 'Not saved';
+    toast(err.message, 'err');
+  }
+}
+
+// Patch what changed rather than calling router(), which would blow away focus mid-typing.
+function patchSnapshot(form, row) {
+  const data = hasNumbers(row);
+  form.classList.toggle('has-data', data);
+  const state = form.querySelector('.snap-state');
+  if (state) {
+    state.hidden = !data;
+    if (data) state.textContent = `Last logged ${timeAgo(row.noted_at)}`;
+  }
+  const saved = form.querySelector('.snap-saved');
+  if (saved) saved.textContent = data || String(row?.note ?? '').trim() ? 'Saved just now' : 'Cleared';
+  refreshResultsBadge(form.closest('.results-card'));
+}
+
+function refreshResultsBadge(card) {
+  if (!card) return;
+  const logged = [...card.querySelectorAll('.snap-block')]
+    .filter((f) => STD_PERIODS.includes(f.dataset.period) && f.classList.contains('has-data')).length;
+  const badge = card.querySelector('.results-badge');
+  if (badge) badge.innerHTML = resultsBadge(logged);
+}
+
+function bindSnapshotBlock(v, form) {
+  const key = `${v.id}:${form.dataset.period}`;
+  const fields = () => {
+    const body = { note: form.elements.note.value };
+    for (const f of METRIC_FIELDS) body[f] = form.elements[f].value.trim();
+    return body;
+  };
+  const run = (body) => saveSnapshot(v.id, form, body);
+  form.addEventListener('input', () => queueSave(key, fields(), run));
+  form.addEventListener('submit', (e) => { e.preventDefault(); cancelSave(key); run(fields()); });
+  // Enter in a number field saves this checkpoint; it must not submit and re-render the page.
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+    e.preventDefault();
+    cancelSave(key);
+    run(fields());
+  });
+  form.querySelector('[data-del-snapshot]')?.addEventListener('click', async () => {
+    const period = form.dataset.period;
+    if (!confirm(`Remove the ${period} numbers for this video?`)) return;
+    cancelSave(key);
+    try {
+      const card = form.closest('.results-card');
+      await api(`/videos/${v.id}/metrics/${encodeURIComponent(period)}`, { method: 'DELETE' });
+      form.remove();
+      refreshResultsBadge(card);
+      toast('Checkpoint removed');
+    } catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+function bindResults(v) {
+  const card = $('.results-card');
+  if (!card) return;
+  card.querySelectorAll('.snap-block').forEach((form) => bindSnapshotBlock(v, form));
+  const add = card.querySelector('.snap-add');
+  add.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const period = String(add.period.value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!PERIOD_RE.test(period)) { toast('Checkpoints are labelled like "48h" or "30 days"', 'err'); return; }
+    const sel = `.snap-block[data-period="${CSS.escape(period)}"]`;
+    if (card.querySelector(sel)) { toast(`The ${period} checkpoint is already on this page`, 'err'); return; }
+    SEEN_PERIODS.add(period);
+    card.querySelector('.snap-list').insertAdjacentHTML('beforeend', snapBlock(period, null, v.strategy?.measure || ''));
+    const form = card.querySelector(sel);
+    bindSnapshotBlock(v, form);
+    add.period.value = '';
+    form.querySelector('input')?.focus();
+  });
 }
 
 // ---------- brief ----------
@@ -617,6 +813,7 @@ function bindVideoDetail(v) {
       router();
     } catch (err) { toast(err.message, 'err'); cb.checked = !cb.checked; }
   }));
+  bindResults(v);
 }
 
 async function updateVideo(v, changes) {
@@ -761,6 +958,168 @@ function bindCalendarDrag() {
       } catch (err) { toast(err.message, 'err'); }
     });
   });
+}
+
+// ---------- analytics ----------
+
+const AN_KINDS = ['long', 'short', 'all'];
+const AN_DAYS = ['0', '30', '90', '180', '365'];
+const KIND_LABEL = { long: 'long videos', short: 'Shorts', all: 'videos of any kind' };
+const DAYS_LABEL = { 30: 'in the last 30 days', 90: 'in the last 90 days', 180: 'in the last 180 days', 365: 'in the last year' };
+
+const num = (v, dp = 0) => (typeof v === 'number' && Number.isFinite(v)
+  ? v.toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp })
+  : '—');
+
+// No baseline, no chip: never imply a comparison the numbers cannot support.
+function deltaChip(value, base, dp = 0) {
+  if (typeof value !== 'number' || typeof base !== 'number' || !base) return '';
+  const pct = Math.round(((value - base) / base) * 100);
+  const cls = Math.abs(pct) < 5 ? 'flat' : pct > 0 ? 'up' : 'down';
+  return `<span class="delta ${cls}" title="Channel median is ${num(base, dp)}">${pct > 0 ? '+' : ''}${pct}%</span>`;
+}
+
+// A median over one or two videos is printed as a whisper, with the reason in its tooltip.
+const thinWrap = (n, html) => n < MIN_SAMPLE
+  ? `<span class="muted" title="Only ${n} video${n === 1 ? '' : 's'} — too few to read as a trend">${html}</span>`
+  : html;
+
+const thinNote = (n) => n >= MIN_SAMPLE ? ''
+  : `<p class="muted small-note an-note">${icon('alert')}Only ${n} video${n === 1 ? ' has' : ' have'} numbers in this view — too few to read as a trend.</p>`;
+
+const thinFooter = (groups) => {
+  if (!groups.length || groups.some((g) => g.n >= MIN_SAMPLE)) return '';
+  const best = Math.max(...groups.map((g) => g.n));
+  return `<p class="muted small-note an-foot">Even the biggest row here covers ${best} video${best === 1 ? '' : 's'} — too few to read as a trend.</p>`;
+};
+
+async function renderAnalytics() {
+  const f = filtersFromHash();
+  const period = f.period || 'best';
+  const days = AN_DAYS.includes(f.days) ? f.days : '0';
+  const kind = AN_KINDS.includes(f.kind) ? f.kind : 'long';
+  const a = await api(`/analytics?period=${encodeURIComponent(period)}&days=${days}&kind=${kind}`);
+  const periods = [...new Set(['best', ...STD_PERIODS, ...SEEN_PERIODS, period])];
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Analytics</h1><p class="sub">What the numbers you logged say about the channel. Shorts and videos are never ranked together.</p></div>
+      <a class="btn ghost" href="#/videos?results=open">${icon('chart')}Videos waiting for numbers</a>
+    </header>
+    <form class="filters" id="an-filters">
+      <select name="period" aria-label="Checkpoint">
+        ${periods.map((p) => `<option value="${esc(p)}" ${p === period ? 'selected' : ''}>${esc(p === 'best' ? 'Best snapshot' : PERIOD_LABELS[p] || `Custom: ${p}`)}</option>`).join('')}
+      </select>
+      <select name="days" aria-label="Time range">
+        ${AN_DAYS.map((d) => `<option value="${d}" ${d === days ? 'selected' : ''}>${d === '0' ? 'All time' : `Last ${d} days`}</option>`).join('')}
+      </select>
+      <select name="kind" aria-label="Kind of video">
+        ${[['long', 'Videos'], ['short', 'Shorts'], ['all', 'Everything']]
+          .map(([k, label]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${label}</option>`).join('')}
+      </select>
+    </form>
+    ${a.count ? analyticsBody(a) : analyticsEmpty(a, kind, days, period)}`;
+
+  const form = $('#an-filters');
+  form.addEventListener('change', () => {
+    const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
+    location.hash = `#/analytics?${params}`;
+  });
+}
+
+function analyticsBody(a) {
+  const ch = a.channel;
+  const tiles = [
+    ['chart', 'Videos counted', num(a.count)],
+    ['eye', 'Median views', num(ch.views?.median)],
+    ['target', 'Median CTR', `${num(ch.ctr?.median, 1)}%`],
+    ['clock', 'Median watch time', `${num(ch.avd?.median, 2)} min`],
+  ];
+  return `
+    <section class="stats">
+      ${tiles.map(([ic, label, value]) => `<div class="stat"><span class="stat-ic">${icon(ic)}</span><span>${label}</span><strong>${value}</strong></div>`).join('')}
+    </section>
+    ${thinNote(a.count)}
+    <div class="an-grid">
+      ${rankCard('By strategy', 'target', a.by_strategy, ch, 'strategy')}
+      ${rankCard('By style', 'palette', a.by_style, ch, 'style')}
+      ${rankCard('By tag', 'tag', a.by_tag, ch, 'tag')}
+    </div>
+    <div class="an-grid">
+      ${titleCard('Best titles', 'zap', a.top)}
+      ${titleCard('Lowest views', 'activity', a.bottom)}
+      ${missingCard(a.missing)}
+    </div>`;
+}
+
+// Rows arrive ranked by median views; the top one is the leader and is marked as such.
+function rankCard(title, ic, groups, channel, filter) {
+  const max = Math.max(0, ...groups.map((g) => g.stats.views?.median ?? 0));
+  return `<section class="card an-card">
+    <div class="card-head"><h2>${icon(ic)}${title}</h2><span class="muted small">median per video</span></div>
+    ${groups.length ? `<table class="videos analytics-table">
+      <thead><tr><th>Name</th><th class="num">n</th><th class="num">Views</th><th class="num">CTR</th><th class="num">AVD</th><th class="num">Subs/1k</th><th class="num">Comments/1k</th></tr></thead>
+      <tbody>${groups.map((g, i) => rankRow(g, max, channel, filter, i === 0 && groups.length > 1)).join('')}</tbody>
+    </table>` : '<p class="muted">Nothing logged for these yet.</p>'}
+    ${thinFooter(groups)}
+  </section>`;
+}
+
+function rankRow(g, max, channel, filter, lead) {
+  const s = g.stats;
+  const views = s.views?.median;
+  const cell = (v, dp, base = null, suffix = '') => `<td class="num">${thinWrap(g.n, num(v, dp) + suffix)}${deltaChip(v, base, dp)}</td>`;
+  const width = max && views ? Math.max(4, Math.round((views / max) * 100)) : 0;
+  return `<tr${lead ? ' class="lead"' : ''}>
+    <td class="an-name">${g.color ? `<i class="an-dot" style="background:${esc(g.color)}"></i>` : ''}<a class="title-link" href="#/videos?${filter}=${esc(String(g.id))}">${esc(g.name)}</a>
+      ${g.format ? `<span class="n-chip">${g.format === 'short' ? 'Short' : 'Video'}</span> ` : ''}
+      ${g.goal ? `<div class="muted small">${esc(g.goal)}</div>` : ''}</td>
+    <td class="num"><span class="n-chip${g.n < MIN_SAMPLE ? ' thin' : ''}">${g.n}</span></td>
+    <td class="num an-views">${thinWrap(g.n, `${num(views)}<span class="bar"><i style="width:${width}%"></i></span>`)}${deltaChip(views, channel.views?.median)}</td>
+    ${cell(s.ctr?.median, 1, channel.ctr?.median, '%')}
+    ${cell(s.avd?.median, 2)}
+    ${cell(s.subs_per_1k?.median, 1)}
+    ${cell(s.comments_per_1k?.median, 1)}
+  </tr>`;
+}
+
+function titleCard(title, ic, list) {
+  if (!list.length) return '';
+  return `<section class="card an-card">
+    <h2>${icon(ic)}${title}</h2>
+    <ul class="sched-list">
+      ${list.map((t) => `<li><a href="${videoHref(t)}">
+        <span class="un-title">${esc(t.title)}</span>
+        ${t.strategy ? `<span class="muted small nowrap">${esc(t.strategy)}</span>` : ''}
+        <span class="an-nums muted nowrap">${num(t.views)} views · ${num(t.ctr, 1)}% · ${num(t.avd, 2)} min</span></a></li>`).join('')}
+    </ul>
+  </section>`;
+}
+
+function missingCard(missing) {
+  if (!missing.length) return '';
+  return `<section class="card an-card">
+    <div class="card-head"><h2>${icon('alert')}Waiting for numbers</h2><a href="#/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
+    <p class="muted small-note">Published with nothing logged yet. Open one and fill its Results card — Analytics has nothing to rank until you do.</p>
+    <ul class="sched-list">
+      ${missing.slice(0, 8).map((m) => `<li><a href="${videoHref(m)}">
+        <span class="pub-date ${m.publish_date ? '' : 'muted'}">${m.publish_date ? fmtDate(m.publish_date) : 'no date'}</span>
+        <span class="un-title">${esc(m.title)}</span>${statusPill(m.status)}
+        <span class="log-hint">${icon('chart')}Log numbers</span></a></li>`).join('')}
+    </ul>
+    ${missing.length > 8 ? `<p class="muted small">+${missing.length - 8} more</p>` : ''}
+  </section>`;
+}
+
+function analyticsEmpty(a, kind, days, period) {
+  const scope = [KIND_LABEL[kind], period !== 'best' && `at the ${period} checkpoint`, DAYS_LABEL[days]].filter(Boolean).join(' ');
+  return `<section class="card">
+    <div class="empty">
+      ${icon('chart', 'empty-ic')}
+      <p>Nothing logged for ${esc(scope)}, so there is nothing to rank.</p>
+      <p class="muted small">Numbers go on a video's own page: open it and fill the <strong>Results</strong> card — once at 48 hours, once at 30 days.</p>
+      <a class="btn primary" href="#/videos?results=open">${icon('chart')}Log numbers</a>
+    </div>
+  </section>${missingCard(a.missing)}`;
 }
 
 // ---------- settings ----------

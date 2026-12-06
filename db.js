@@ -330,3 +330,27 @@ if (db.prepare('SELECT COUNT(*) AS n FROM strategies').get().n === 0) {
     items.forEach(([stage, text], i) => addI.run(id, stage, text, i));
   });
 }
+
+// ---------- results ----------
+db.exec(`
+  -- YouTube numbers logged after publishing, one row per video per checkpoint.
+  -- period is a label: the standard '48h' and '30d', or something custom like '7d'.
+  CREATE TABLE IF NOT EXISTS video_metrics (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id   INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    period     TEXT NOT NULL,
+    views      INTEGER,
+    ctr        REAL,               -- impressions click-through rate, percent
+    avd        REAL,               -- average view duration, minutes
+    subs       INTEGER,            -- subscribers gained
+    comments   INTEGER,
+    likes      INTEGER,
+    note       TEXT NOT NULL DEFAULT '',   -- the strategy's own measure, in words
+    noted_at   TEXT NOT NULL DEFAULT (date('now','localtime')),  -- local day the numbers were first logged
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (video_id, period)
+  );
+  CREATE INDEX IF NOT EXISTS idx_metrics_video ON video_metrics (video_id);
+  CREATE INDEX IF NOT EXISTS idx_metrics_period ON video_metrics (period);
+`);

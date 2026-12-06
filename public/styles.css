@@ -1,32 +1,40 @@
+/* Teal, not YouTube red: this app sits in the tab next to YouTube Studio all day,
+   and a red mark on white cards was read as the real thing. --accent stays dark enough
+   to carry white text (5.5:1) and to read as link colour on the canvas; --accent-ink is
+   what sits on an accent fill, so a brighter accent in dark mode stays legible. */
 :root {
-  --bg: #f7f7f8;
+  --bg: #eef2f2;
   --panel: #ffffff;
-  --sunken: #f2f2f4;
-  --text: #18181b;
-  --muted: #71717a;
-  --line: #ebebee;
-  --line-strong: #dcdce1;
-  --accent: #ef4444;
+  --sidebar: #f7faf9;
+  --sunken: #e9efee;
+  --text: #14201f;
+  --muted: #64767a;
+  --line: #dfe8e7;
+  --line-strong: #c9d7d5;
+  --accent: #0f766e;
   --accent-ink: #ffffff;
-  --primary: #18181b;
+  --primary: #14201f;
   --primary-ink: #ffffff;
-  --radius: 14px;
-  --shadow: 0 1px 2px rgba(24, 24, 27, .04), 0 1px 1px rgba(24, 24, 27, .02);
-  --shadow-hover: 0 8px 24px -8px rgba(24, 24, 27, .14), 0 2px 6px -2px rgba(24, 24, 27, .06);
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(15, 40, 38, .05), 0 1px 1px rgba(15, 40, 38, .03);
+  --shadow-hover: 0 8px 24px -8px rgba(15, 40, 38, .16), 0 2px 6px -2px rgba(15, 40, 38, .07);
   --ease: cubic-bezier(.2, .8, .2, 1);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0c0c0e;
-    --panel: #141417;
-    --sunken: #19191d;
-    --text: #ececf0;
-    --muted: #9a9aa5;
-    --line: #232328;
-    --line-strong: #2f2f36;
-    --primary: #f4f4f5;
-    --primary-ink: #18181b;
+    --bg: #0b1011;
+    --panel: #121919;
+    --sidebar: #0e1516;
+    --sunken: #17201f;
+    --text: #e7eeec;
+    --muted: #92a3a2;
+    --line: #212c2c;
+    --line-strong: #2e3b3a;
+    --accent: #2dd4bf;
+    --accent-ink: #06251f;
+    --primary: #f1f5f4;
+    --primary-ink: #14201f;
     --shadow: 0 1px 0 rgba(255, 255, 255, .02) inset;
     --shadow-hover: 0 10px 30px -10px rgba(0, 0, 0, .6);
   }
@@ -57,13 +65,13 @@ h3 { font-size: 14px; margin: 0; }
 /* ---------- sidebar ---------- */
 .sidebar {
   height: 100vh; overflow-y: auto;
-  border-right: 1px solid var(--line);
-  background: var(--panel);
+  border-right: 1px solid var(--line-strong);
+  background: var(--sidebar);
   padding: 20px 12px;
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; padding: 0 8px 22px; }
-.logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; }
-.logo svg { width: 18px; height: 18px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; letter-spacing: -.01em; padding: 0 8px 22px; }
+.logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
+.logo svg { width: 19px; height: 19px; }
 nav a {
   display: flex; align-items: center; gap: 10px;
   padding: 8px 10px; margin-bottom: 2px; border-radius: 8px;
@@ -109,7 +117,7 @@ main > * { max-width: 1128px; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
 
 /* ---------- dashboard ---------- */
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
 .stat span { color: var(--muted); font-size: 12.5px; }
 .stat strong { display: block; font-size: 28px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -391,7 +399,7 @@ details pre { background: color-mix(in srgb, var(--text) 5%, transparent); paddi
 .cal-day { min-height: 104px; padding: 6px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; min-width: 0; transition: background .12s; }
 .cal-day.other { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
 .cal-day.other .cal-date span { color: color-mix(in srgb, var(--muted) 60%, transparent); }
-.cal-day.today .cal-date span { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 7px; }
+.cal-day.today .cal-date span { background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 0 7px; }
 .cal-day.drop, .cal-side.drop { background: color-mix(in srgb, var(--accent) 10%, transparent); outline: 2px dashed var(--accent); outline-offset: -3px; }
 .cal-date { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; }
 .cal-add { opacity: 0; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 6px; width: 22px; height: 20px; line-height: 1; cursor: pointer; font-size: 14px; }
@@ -407,7 +415,7 @@ details pre { background: color-mix(in srgb, var(--text) 5%, transparent); paddi
 .cal-item.late { border-color: #dc2626; box-shadow: inset 3px 0 0 #dc2626; }
 .cal-item.pub { opacity: .7; }
 .cal-item.dragging { opacity: .4; }
-.short-badge { font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px; background: #ef4444; color: #fff; flex: none; }
+.short-badge { font-size: 10px; font-weight: 700; padding: 0 4px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); flex: none; }
 .cal-week { border-bottom: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 6px; justify-content: center; font-size: 12px; background: color-mix(in srgb, var(--text) 2%, transparent); }
 .cal-week div { display: flex; justify-content: space-between; gap: 4px; }
 .goal { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -486,9 +494,9 @@ h2 > .i { width: 17px; height: 17px; color: var(--muted); flex: none; }
 main, .sidebar { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 
 /* ---------- sidebar ---------- */
-.sidebar { background: color-mix(in srgb, var(--panel) 70%, var(--bg)); border-right: 1px solid var(--line); padding: 22px 14px; display: flex; flex-direction: column; }
+.sidebar { background: var(--sidebar); border-right: 1px solid var(--line-strong); padding: 22px 14px; display: flex; flex-direction: column; }
 .brand { font-size: 15px; letter-spacing: -0.01em; padding: 0 8px 26px; }
-.logo { background: linear-gradient(135deg, #ff5a5a, #e11d48); box-shadow: 0 4px 12px -4px rgba(225, 29, 72, .55); border-radius: 9px; transition: transform .3s var(--ease); }
+.logo { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 72%, #ffffff), var(--accent)); box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 9px; transition: transform .3s var(--ease); }
 .brand:hover .logo { transform: rotate(-8deg) scale(1.06); }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; }
 nav a { position: relative; padding: 8px 10px; border-radius: 10px; gap: 11px; transition: background .15s, color .15s; }
@@ -679,3 +687,68 @@ dialog .row-2 input, dialog .row-2 select { width: 100%; min-width: 0; box-sizin
 /* When the table card is too narrow for folder paths, show just the folder icon (the path is in its tooltip). */
 .card.flush { container-type: inline-size; }
 @container (max-width: 1100px) { .videos .folder span { display: none; } }
+
+/* ---------- results & analytics ---------- */
+.results-card .snap-list { display: flex; flex-direction: column; gap: 12px; }
+.snap-block { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunken); transition: border-color .15s, background .15s; }
+.snap-block.has-data { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--accent) 3%, var(--panel)); }
+.snap-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.snap-head strong { font-size: 13px; letter-spacing: -0.01em; }
+.snap-head .icon-action { margin-left: auto; }
+.snap-state, .snap-saved { font-size: 12px; }
+.snap-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.snap-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.snap-grid input { padding: 6px 9px; font-variant-numeric: tabular-nums; }
+.snap-note { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.snap-note textarea { resize: vertical; font: inherit; font-weight: 400; line-height: 1.45; }
+.snap-add { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.snap-add input { flex: 1; min-width: 0; border-style: dashed; padding: 6px 10px; font-size: 13px; background: transparent; }
+.snap-add input:focus-visible { border-style: solid; }
+
+/* small samples: the count gets a chip, the numbers get a whisper and a reason */
+.n-chip { display: inline-block; min-width: 20px; text-align: center; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--muted); background: color-mix(in srgb, var(--text) 7%, transparent); font-variant-numeric: tabular-nums; }
+.n-chip.thin { color: #b45309; background: color-mix(in srgb, #f59e0b 15%, transparent); }
+.an-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.delta { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 700; vertical-align: 1px; font-variant-numeric: tabular-nums; }
+.delta.up { color: #059669; background: color-mix(in srgb, #10b981 14%, transparent); }
+.delta.down { color: #b45309; background: color-mix(in srgb, #f59e0b 15%, transparent); }
+.delta.flat { color: var(--muted); background: color-mix(in srgb, var(--text) 6%, transparent); }
+@media (prefers-color-scheme: dark) {
+  .delta.up { color: #34d399; }
+  .delta.down, .n-chip.thin { color: #fbbf24; }
+}
+
+/* ranking tables and the lists beside them */
+#an-filters select { min-width: 150px; }
+/* Seven numeric columns need a real width: at 340px the CTR, AVD and per-1k columns fell off
+   the card, so a row is only allowed next to another if both can hold the table. */
+.an-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 18px; align-items: start; }
+.an-card { min-width: 0; overflow-x: auto; }
+/* A ranked row has seven figures; side by side they were cut off, so a table gets the row to itself. */
+.an-grid:has(.analytics-table) { grid-template-columns: 1fr; }
+/* Titles are the point of these lists: give one the first line and let the figures wrap below. */
+.an-card .sched-list a { flex-wrap: wrap; row-gap: 2px; }
+.an-card .sched-list .un-title { flex: 1 1 240px; }
+.an-card .card-head a { white-space: nowrap; }
+.analytics-table th.num, .analytics-table td.num { text-align: right; }
+.analytics-table td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.analytics-table .an-name { min-width: 130px; white-space: normal; }
+.analytics-table .an-views { min-width: 96px; }
+.analytics-table .bar { display: block; margin-top: 5px; }
+.analytics-table tr.lead td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.analytics-table tr.lead .title-link { color: var(--accent); }
+.an-nums { font-variant-numeric: tabular-nums; }
+.an-note { display: flex; align-items: center; gap: 6px; margin: -4px 0 14px; }
+.an-foot { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.log-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.log-hint .i { width: 14px; height: 14px; }
+.stats a.stat { text-decoration: none; color: inherit; }
+.empty .btn { text-decoration: none; }
+.chip.an-chip { font: inherit; font-size: 12.5px; cursor: pointer; }
+.chip.an-chip .i { width: 12px; height: 12px; }
+
+@media (max-width: 860px) {
+  .snap-grid { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+  .analytics-table { font-size: 12.5px; }
+  .analytics-table th, .analytics-table td { padding: 8px 8px; }
+}

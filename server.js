@@ -14,6 +14,7 @@ import {
 import { parseParentId, setParent, linkFields, shortsFor, videosNeedingShorts } from './shorts.js';
 import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes } from './schedule.js';
 import { parseStrategies, setStrategies, strategyFields, scopeFor, registerStrategyRoutes } from './strategies.js';
+import { getMetrics, resultsCondition, videosNeedingResults, registerMetricsRoutes } from './metrics.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(root, 'public');
@@ -84,7 +85,7 @@ function hydrate(video) {
 function getVideo(id) {
   const v = db.prepare('SELECT * FROM videos WHERE id = ?').get(id);
   if (!v) throw new HttpError(404, 'Video not found');
-  return { ...hydrate(v), brief: getBrief(id), scope: scopeFor(v), checklist: getChecklist(id), shorts: shortsFor(id).map(hydrate) };
+  return { ...hydrate(v), brief: getBrief(id), scope: scopeFor(v), checklist: getChecklist(id), shorts: shortsFor(id).map(hydrate), metrics: getMetrics(id) };
 }
 
 function validateVideo(body) {
@@ -171,7 +172,7 @@ route('GET', '/api/dashboard', () => {
     })
     .filter(Boolean).slice(0, 8);
   const needsBrief = db.prepare('SELECT id FROM videos').all().filter((r) => !briefComplete(getBrief(r.id))).length;
-  return { total, byStatus, byTag, byStyle, untagged, recent, tagCount: byTag.length, upNext, needsBrief, schedule: scheduleSummary(hydrate), needShorts: videosNeedingShorts(hydrate) };
+  return { total, byStatus, byTag, byStyle, untagged, recent, tagCount: byTag.length, upNext, needsBrief, schedule: scheduleSummary(hydrate), needShorts: videosNeedingShorts(hydrate), needResults: videosNeedingResults(hydrate) };
 });
 
 route('GET', '/api/videos', (req, _p, url) => {
@@ -187,6 +188,9 @@ route('GET', '/api/videos', (req, _p, url) => {
   if (STATUSES.includes(status)) { where.push('v.status = ?'); args.push(status); }
   const strategy = Number(url.searchParams.get('strategy')) || null;
   if (strategy) { where.push('(v.strategy_id = ? OR v.strategy2_id = ?)'); args.push(strategy, strategy); }
+  // "open" is the same rule as dashboard.needResults and analytics().missing, from metrics.js:
+  // published with no numbers yet. An unpublished video is not waiting on anything.
+  where.push(...resultsCondition(url.searchParams.get('results')));
   const sql = `SELECT v.* FROM videos v ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY v.updated_at DESC, v.id DESC`;
   return db.prepare(sql).all(...args).map(hydrate);
 });
@@ -272,6 +276,7 @@ route('DELETE', '/api/tags/:id', (_r, { id }) => {
 registerPlanningRoutes({ route, HttpError, readJson, transaction, getVideo });
 registerStrategyRoutes({ route, HttpError, readJson, transaction, getVideo, syncChecklist });
 registerScheduleRoutes({ route, HttpError, readJson, getVideo, hydrate });
+registerMetricsRoutes({ route, HttpError, readJson, getVideo });
 
 // ---------- styles ----------
 // Each style's theme is a JSON file in data/styles/, e.g. data/styles/neon-glitch.json:

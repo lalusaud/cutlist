@@ -3,7 +3,8 @@
 // video before it leaves Idea, and their steps are added to its checklist.
 import { db, STATUSES } from './db.js';
 
-const strategyRow = db.prepare('SELECT id, name, goal FROM strategies WHERE id = ?');
+// measure is here too: the Results card hints what a video's strategy said to look for.
+const strategyRow = db.prepare('SELECT id, name, goal, measure FROM strategies WHERE id = ?');
 const questionsOf = db.prepare('SELECT id, text FROM strategy_questions WHERE strategy_id = ? ORDER BY position, id');
 const itemsOf = db.prepare('SELECT stage, text, position FROM strategy_items WHERE strategy_id = ? ORDER BY position, id');
 const answersOf = db.prepare('SELECT question_id, answer FROM video_strategy_answers WHERE video_id = ?');

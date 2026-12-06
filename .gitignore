@@ -9,3 +9,6 @@ data/styles/*
 !data/styles/media/
 data/styles/media/*
 !data/styles/media/*.webm
+
+# Channel research scrapes: regenerable working data, not app source
+research/
