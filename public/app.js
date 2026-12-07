@@ -394,6 +394,8 @@ async function renderVideoDetail(id) {
             ? `<span class="pub-line ${v.overdue ? 'late' : v.status === 'Published' ? 'ok' : ''}">${v.status === 'Published' ? 'Published' : v.overdue ? 'Was due' : 'Publishing'} ${fmtDate(v.publish_date, { weekday: 'long', day: 'numeric', month: 'long' })}${v.status === 'Published' ? '' : ` · ${relDay(v.publish_date)}`}</span>`
             : `<button class="link" data-edit-video="${v.id}">Set a publish date</button>`}
           <span class="muted">· Created ${timeAgo(v.created_at)} · updated ${timeAgo(v.updated_at)}</span></p>
+        ${v.youtube_url ? `<p class="sub yt-line"><a href="${esc(v.youtube_url)}" target="_blank" rel="noopener">${icon('youtube')}Watch on YouTube</a>${v.youtube_stats ? ` <span class="muted">· ${num(v.youtube_stats.views)} views · ${num(v.youtube_stats.likes)} likes · ${num(v.youtube_stats.comments)} comments, as of ${timeAgo(v.youtube_stats.fetched_at)}</span>` : ''}</p>`
+          : v.status === 'Published' ? `<p class="sub yt-line"><button class="link" data-edit-video="${v.id}">${icon('youtube')}Add its YouTube link</button> <span class="muted">so its numbers come in on their own</span></p>` : ''}
         ${v.is_short ? `<p class="sub link-line">${v.parent
           ? `Promotes <a href="${videoHref(v.parent)}">${esc(v.parent.title)}</a> ${statusPill(v.parent.status)}${v.link_warning ? ` <span class="warn">⚠ ${esc(v.link_warning)}</span>` : ''}`
           : `<span class="warn">Not linked to a full-length video.</span> <button class="link" data-edit-video="${v.id}">Link it</button>`}</p>` : ''}
@@ -511,8 +513,12 @@ function resultsCard(v) {
   return `<section class="card results-card">
     <div class="card-head">
       <h2>${icon('chart')}Results</h2>
-      <span class="results-badge">${resultsBadge(logged)}</span>
+      <div class="results-actions">
+        ${v.status === 'Published' && v.youtube_id ? `<button class="btn ghost sm" data-yt-pull="${v.id}">${icon('refresh')}Pull from YouTube</button>` : ''}
+        <span class="results-badge">${resultsBadge(logged)}</span>
+      </div>
     </div>
+    <p class="muted small-note yt-pull-state" aria-live="polite"></p>
     <p class="muted small-note">The numbers you read off YouTube at each checkpoint; they feed <a href="#/analytics">Analytics</a>. Three videos logged is a trend, one is an anecdote.</p>
     <div class="snap-list">${periods.map((p) => snapBlock(p, found.get(p), v.strategy?.measure || '')).join('')}</div>
     <form class="snap-add">
@@ -530,7 +536,7 @@ function snapBlock(period, m, measure) {
     <div class="snap-head">
       <strong>${esc(period)}</strong>
       <span class="muted small">${esc(standard ? PERIOD_LABELS[period] : 'custom checkpoint')}</span>
-      <span class="snap-state muted small"${data ? '' : ' hidden'}>${data ? `Last logged ${esc(timeAgo(m.noted_at))}` : ''}</span>
+      <span class="snap-state muted small"${data ? '' : ' hidden'}>${data ? (m.source === 'youtube' ? `${icon('youtube')}From YouTube · impressions and CTR are typed from Studio` : `Last logged ${esc(timeAgo(m.noted_at))}`) : ''}</span>
       <span class="snap-saved muted small" aria-live="polite"></span>
       ${standard ? '' : `<button type="button" class="icon-action danger" data-del-snapshot="${esc(period)}" title="Remove this checkpoint" aria-label="Remove the ${esc(period)} checkpoint">${icon('trash')}</button>`}
     </div>
@@ -633,9 +639,41 @@ function bindSnapshotBlock(v, form) {
   });
 }
 
+const PULL_STATE = {
+  pulled: (r) => `${r.period}: pulled`,
+  kept: (r) => `${r.period}: kept the numbers you typed`,
+  not_ready: (r) => `${r.period}: YouTube has the full numbers from ${fmtDate(r.ready_on, { day: 'numeric', month: 'short' })}`,
+  no_data: (r) => `${r.period}: YouTube has no numbers for it yet`,
+};
+
+async function pullFromYouTube(v, btn, overwrite = false) {
+  const note = $('.yt-pull-state');
+  btn.disabled = true;
+  btn.classList.add('busy');
+  note.textContent = 'Asking YouTube…';
+  try {
+    const r = await api(`/videos/${v.id}/youtube`, { method: 'POST', body: { overwrite } });
+    const kept = r.results.some((x) => x.state === 'kept');
+    const pulled = r.results.some((x) => x.state === 'pulled');
+    if (kept && !overwrite && confirm(`Some checkpoints have numbers you typed in. Replace their views, likes, comments, watch time and subs with YouTube's? (Impressions, CTR and notes stay.)`)) {
+      return pullFromYouTube(v, btn, true);
+    }
+    toast(pulled ? 'Numbers pulled from YouTube' : 'Checked YouTube');
+    await router();
+    const n = $('.yt-pull-state');
+    if (n) n.textContent = r.results.map((x) => PULL_STATE[x.state](x)).join(' · ');
+  } catch (err) {
+    note.textContent = '';
+    toast(err.message, 'err');
+    btn.disabled = false;
+    btn.classList.remove('busy');
+  }
+}
+
 function bindResults(v) {
   const card = $('.results-card');
   if (!card) return;
+  card.querySelector('[data-yt-pull]')?.addEventListener('click', (e) => pullFromYouTube(v, e.currentTarget));
   card.querySelectorAll('.snap-block').forEach((form) => bindSnapshotBlock(v, form));
   const add = card.querySelector('.snap-add');
   add.addEventListener('submit', (e) => {
@@ -1151,8 +1189,8 @@ function analyticsEmpty(a, kind, days, period) {
 // ---------- settings ----------
 
 async function renderSettings() {
-  let goal, promo, aiSettings;
-  [TEMPLATES, goal, promo, AI_PROVIDERS, aiSettings] = await Promise.all([api('/checklist-templates'), api('/settings'), api('/promo-settings'), api('/ai/providers'), api('/ai/settings')]);
+  let goal, promo, aiSettings, yt;
+  [TEMPLATES, goal, promo, AI_PROVIDERS, aiSettings, yt] = await Promise.all([api('/checklist-templates'), api('/settings'), api('/promo-settings'), api('/ai/providers'), api('/ai/settings'), api('/youtube')]);
   const appliesText = (t) => t.applies_to === 'all' ? 'All videos'
     : `${t.applies_to === 'with_tag' ? 'Only videos tagged' : 'Videos not tagged'} ${t.tag_name ? tagChip({ name: t.tag_name, color: t.tag_color }) : '<span class="warn">(tag deleted)</span>'}`;
   view.innerHTML = `
@@ -1176,6 +1214,8 @@ async function renderSettings() {
     </section>
 
     ${promoSettingsCard(promo)}
+
+    ${youtubeCard(yt)}
 
     ${aiProvidersCard(AI_PROVIDERS, aiSettings)}
 
@@ -1324,12 +1364,41 @@ function syncParentField() {
 }
 videoForm.addEventListener('change', (e) => { if (e.target.name === 'tag_ids') syncParentField(); });
 
+// When YouTube is connected, offer the channel's uploads so a link is one pick, not a copy-paste.
+async function fillUploadPicker(video) {
+  const wrap = $('#yt-pick-wrap');
+  const pick = $('#yt-pick');
+  wrap.hidden = true;
+  try {
+    const yt = await api('/youtube');
+    if (!yt.connected) return;
+    wrap.hidden = false;
+    pick.innerHTML = '<option value="">Loading your uploads…</option>';
+    const ups = await api('/youtube/uploads');
+    const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const want = norm(video?.title ?? videoForm.title.value);
+    pick.innerHTML = '<option value="">— Pick a video —</option>' + ups.map((u) => {
+      const mine = video && u.linked_to === video.title;
+      const taken = u.linked_to && !mine;
+      const guess = !video?.youtube_id && want && norm(u.title) === want;
+      return `<option value="${esc(u.id)}" ${mine || guess ? 'selected' : ''} ${taken ? 'disabled' : ''}>${esc(u.title)}${u.published_at ? ` · ${fmtDate(u.published_at.slice(0, 10), { day: 'numeric', month: 'short' })}` : ''}${taken ? ' (linked)' : ''}</option>`;
+    }).join('');
+    // Same title on the channel: fill the link in, but only into an empty field.
+    if (!videoForm.youtube_url.value && pick.value) videoForm.youtube_url.value = `https://youtu.be/${pick.value}`;
+  } catch (err) {
+    pick.innerHTML = `<option value="">Could not load uploads: ${esc(err.message)}</option>`;
+  }
+}
+$('#yt-pick').addEventListener('change', (e) => { if (e.target.value) videoForm.youtube_url.value = `https://youtu.be/${e.target.value}`; });
+
 async function openVideoDialog(video = null, defaults = {}) {
   editingVideoId = video?.id ?? null;
   $('#video-dialog-title').textContent = video ? 'Edit video' : 'New video';
   $('#video-form-error').textContent = '';
   videoForm.title.value = video?.title ?? '';
   videoForm.resources_path.value = video?.resources_path ?? '';
+  videoForm.youtube_url.value = video?.youtube_url ?? '';
+  fillUploadPicker(video);
   videoForm.publish_date.value = video?.publish_date ?? defaults.publish_date ?? '';
   videoForm.status.innerHTML = STATUSES.map((s) => `<option ${s === (video?.status ?? 'Idea') ? 'selected' : ''}>${esc(s)}</option>`).join('');
   videoForm.strategy_id.innerHTML = strategyOptions(video?.strategy?.id ?? defaults.strategy_id, 'Choose a strategy…');
@@ -1372,6 +1441,7 @@ videoForm.addEventListener('submit', async (e) => {
   const body = {
     title: fd.get('title'),
     resources_path: fd.get('resources_path'),
+    youtube_url: fd.get('youtube_url'),
     status: fd.get('status'),
     publish_date: fd.get('publish_date') || null,
     parent_id: $('#parent-wrap').hidden ? null : (Number(fd.get('parent_id')) || null),
@@ -1938,6 +2008,79 @@ document.addEventListener('click', async (e) => {
 
 let AI_PROVIDERS = [];
 
+// ---------- YouTube ----------
+
+function youtubeCard(yt) {
+  const steps = `<ol class="yt-steps">
+      <li>In <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a>, make a project (any name, e.g. “Cutlist”).</li>
+      <li>Turn on the <a href="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com" target="_blank" rel="noopener">YouTube Analytics API</a> and the <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a>.</li>
+      <li>Under <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a>, set it up as <b>External</b> and add your own Google account as a test user. Then, under Audience, click <b>Publish app</b>: in Testing, Google signs you out every 7 days.</li>
+      <li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a>, create one of type <b>Desktop app</b> and paste its ID and secret below.</li>
+    </ol>`;
+  return `<section class="card yt-card">
+    <div class="card-head">
+      <h2>${icon('youtube')}YouTube</h2>
+      ${yt.connected ? `<span class="goal-chip ok-chip">${icon('check')}Connected${yt.channel_title ? ` to ${esc(yt.channel_title)}` : ''}</span>` : ''}
+    </div>
+    <p class="muted small-note">Pulls each published video's 48-hour and 30-day numbers from YouTube Analytics: views, likes, comments, average view duration, % viewed and subscribers gained. It checks once a day, and fills a checkpoint about two days after it ends, when YouTube's numbers are complete. Impressions and CTR aren't in that API, so type those from Studio. Read-only: Cutlist never changes anything on YouTube.</p>
+    ${yt.connected ? `
+      <div class="yt-status">
+        <span>${yt.linked} video${yt.linked === 1 ? '' : 's'} linked${yt.unlinked_published ? ` · <span class="warn">${yt.unlinked_published} published without a link</span> <a href="#/videos?status=Published">add them</a>` : ''}</span>
+        <span class="muted">${yt.last_sync_at ? `Last checked ${timeAgo(yt.last_sync_at)}` : 'Not checked yet'}</span>
+      </div>
+      ${yt.last_error ? `<p class="warn small">${esc(yt.last_error)}</p>` : ''}
+      <div class="row-actions">
+        <button class="btn primary sm" data-yt-sync>${icon('refresh')}Check now</button>
+        <button class="btn ghost sm" data-yt-connect>Sign in again</button>
+        <button class="btn ghost sm danger" data-yt-disconnect>Disconnect</button>
+      </div>`
+    : `
+      ${yt.has_client ? '' : steps}
+      <form class="yt-client-form" id="yt-client-form">
+        <label class="grow">OAuth client ID <input name="client_id" value="${esc(yt.client_id)}" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false" /></label>
+        <label class="grow">Client secret <input name="client_secret" type="password" placeholder="${yt.secret_hint ? `saved (${esc(yt.secret_hint)}); leave blank to keep` : 'GOCSPX-…'}" autocomplete="off" /></label>
+        <button class="btn ghost">Save</button>
+      </form>
+      ${yt.has_client ? `<div class="row-actions"><button class="btn primary sm" data-yt-connect>${icon('youtube')}Connect YouTube</button>
+        <details class="yt-help"><summary>Setup steps</summary>${steps}</details></div>` : ''}
+      ${yt.last_error ? `<p class="warn small">${esc(yt.last_error)}</p>` : ''}`}
+  </section>`;
+}
+
+function bindYouTubeCard() {
+  $('#yt-client-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/youtube/client', { method: 'PUT', body: { client_id: fd.get('client_id'), client_secret: fd.get('client_secret') } });
+      toast('Saved. Now click Connect YouTube');
+      router();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+  view.querySelectorAll('[data-yt-connect]').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      const { url } = await api('/youtube/connect', { method: 'POST', body: { back: location.hash || '#/settings' } });
+      location.href = url;
+    } catch (err) { toast(err.message, 'err'); }
+  }));
+  $('[data-yt-sync]')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true; b.classList.add('busy');
+    try {
+      const r = await api('/youtube/sync', { method: 'POST' });
+      const n = (r.pulled || []).reduce((a, p) => a + p.periods.length, 0);
+      toast(r.errors?.length ? `${n} checkpoint${n === 1 ? '' : 's'} filled, ${r.errors.length} problem${r.errors.length === 1 ? '' : 's'}` : n ? `Filled ${n} checkpoint${n === 1 ? '' : 's'}` : 'Nothing new to fill', r.errors?.length ? 'err' : 'ok');
+      refreshDueBadge();
+      router();
+    } catch (err) { toast(err.message, 'err'); b.disabled = false; b.classList.remove('busy'); }
+  });
+  $('[data-yt-disconnect]')?.addEventListener('click', async () => {
+    if (!confirm('Disconnect YouTube? Numbers already pulled stay. Cutlist stops checking until you connect again.')) return;
+    try { await api('/youtube/disconnect', { method: 'POST' }); toast('YouTube disconnected'); router(); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+}
+
 function aiProvidersCard(list, aiSettings) {
   return `<section class="card">
     <div class="card-head">
@@ -2041,6 +2184,7 @@ $('#provider-test-btn').addEventListener('click', async () => {
 });
 
 function bindAiSettings() {
+  bindYouTubeCard();
   $('#ai-root-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try { await api('/ai/settings', { method: 'PUT', body: { files_root: e.target.files_root.value } }); toast('Folder saved'); }
@@ -2229,7 +2373,7 @@ document.addEventListener('click', async (e) => {
 // the page you are on, so "this video" or "these numbers" mean what you are looking at.
 
 const WRITE_TOOLS = new Set(['create_video', 'update_video', 'save_brief', 'answer_strategy_questions', 'add_checklist_item',
-  'create_style', 'update_style', 'set_style_preview', 'add_promo_task', 'set_promo_task', 'log_numbers']);
+  'create_style', 'update_style', 'set_style_preview', 'add_promo_task', 'set_promo_task', 'log_numbers', 'pull_youtube_numbers']);
 const BUBBLE_KEY = 'cutlist.bubbleChat';
 let bubbleChat = null;
 let bubblePoll = null;

@@ -9,6 +9,7 @@ Local app for planning and tracking the channel's video projects, from idea to p
 - **Shorts linking**: link a Short to the full-length video it promotes, and create Shorts straight from a video's page. Tick **Skip Shorts** on a video's Shorts card when it won't get any: it drops off "videos that need Shorts" and you get no reminders to cut them. The assistant can set it too.
 - **Results**: a published video keeps snapshots of its YouTube numbers — views, CTR, average view duration, subscribers gained, comments, likes — at 48 hours and again at 30 days, plus a note for the strategy's own measure. Typing them in ticks the matching checklist item; clearing them unticks it.
 - **Analytics**: ranks strategies, styles and tags by the numbers logged for the videos that use them (medians, so one outlier can't carry an average), lists the best and worst videos, and lists the published ones whose numbers were never logged. Filter by checkpoint, by Shorts or long videos, and by how recently they went up.
+- **YouTube**: paste a video's YouTube link in Edit (or pick it from your channel's uploads), and connect YouTube once in Settings. Cutlist then pulls each published video's 48-hour and 30-day numbers from YouTube Analytics on its own: views, likes, comments, average view duration, % viewed and subscribers gained, plus the live totals shown under the title. A checkpoint is filled about two days after it ends, once YouTube's numbers are complete; **Pull from YouTube** on the Results card asks right away. Numbers you typed are kept unless you choose to replace them. Impressions and CTR aren't in YouTube's Analytics API, so those are still typed from Studio. Read-only: nothing is ever changed on YouTube.
 - **Growth**: everything due today or late, and the next 14 days: posts for each platform, Shorts to cut, videos to publish and numbers to log. Below it, every published video with its latest numbers and plain advice on what holds its reach back (thumbnail, hook, reach, Shorts, promotion, search). A video's page has the same advice plus its **Promotion** plan: posts dated from the publish day that you tick off, skip, link to, or add to.
 - **Reminders**: while Cutlist runs it checks every five minutes and, from the hour set in Settings, shows one macOS notification a day for anything due. Set `CUTLIST_NO_REMINDERS=1` to turn the checker off (for a test copy, say).
 - **Assistant**: chat with a model from an AI provider and give it work in plain words: add a video, write its brief, answer its strategy questions, log numbers, add posts, or build a style from a reference video you attach (it looks at frames pulled with ffmpeg). It acts through Cutlist's own API, so the usual rules apply, and it has no delete tools. It reads files only inside the folder set in Settings and in what you attach. Chats, uploads and frames live in `data/ai/` and the database.
@@ -51,3 +52,16 @@ launchctl kickstart -k gui/$(id -u)/local.cutlist    # restart after changing th
 launchctl bootout gui/$(id -u)/local.cutlist         # stop it until next login
 rm ~/Library/LaunchAgents/local.cutlist.plist        # then it won't start at login any more
 ```
+
+## Connecting YouTube
+
+Cutlist reads your analytics through your own Google Cloud project, so no one else's app is in between:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/projectcreate), create a project.
+2. Enable the **YouTube Analytics API** and the **YouTube Data API v3**.
+3. In **Google Auth Platform**, choose **External**, add your Google account as a test user, then **Publish app** under Audience. While it is in Testing, Google ends the sign-in every 7 days. Google will show an "unverified app" warning when you connect; that is expected for your own project.
+4. Under **Clients**, create an OAuth client of type **Desktop app**, and paste its ID and secret into **Settings → YouTube**.
+5. Click **Connect YouTube** and allow read-only access. The tokens are kept in `data/cutlist.db`.
+
+The sync runs while the app is running (hourly check, one pull a day). Set `CUTLIST_NO_YOUTUBE_SYNC=1` to turn it off.
+

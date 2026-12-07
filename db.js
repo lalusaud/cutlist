@@ -169,6 +169,10 @@ if (!db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'paren
   db.exec('ALTER TABLE videos ADD COLUMN parent_id INTEGER REFERENCES videos(id) ON DELETE SET NULL');
 }
 db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('shorts_per_video', '2')").run();
+// youtube_id: the video's ID on YouTube, so its numbers can be pulled (see youtube.js).
+if (!db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'youtube_id')) {
+  db.exec('ALTER TABLE videos ADD COLUMN youtube_id TEXT');
+}
 // skip_shorts: this full-length video gets no Shorts, so nothing nags about cutting them.
 if (!db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'skip_shorts')) {
   db.exec('ALTER TABLE videos ADD COLUMN skip_shorts INTEGER NOT NULL DEFAULT 0');
@@ -365,4 +369,6 @@ db.exec(`
   const cols = db.prepare('PRAGMA table_info(video_metrics)').all().map((c) => c.name);
   if (!cols.includes('impressions')) db.exec('ALTER TABLE video_metrics ADD COLUMN impressions INTEGER');
   if (!cols.includes('apv')) db.exec('ALTER TABLE video_metrics ADD COLUMN apv REAL');
+  // Where the numbers came from: typed in ('manual') or pulled from YouTube ('youtube').
+  if (!cols.includes('source')) db.exec("ALTER TABLE video_metrics ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'");
 }

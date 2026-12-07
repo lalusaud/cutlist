@@ -12,6 +12,7 @@ import {
   getBrief, briefComplete, assertCanUseStatus, syncChecklist, getChecklist, checklistProgress, registerPlanningRoutes,
 } from './planning.js';
 import { parseParentId, setParent, linkFields, shortsFor, videosNeedingShorts } from './shorts.js';
+import { parseYouTubeId, setYouTubeId, youtubeFields, registerYouTubeRoutes, handleCallback, startYouTubeSync } from './youtube.js';
 import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes } from './schedule.js';
 import { parseStrategies, setStrategies, strategyFields, scopeFor, registerStrategyRoutes } from './strategies.js';
 import { getMetrics, resultsCondition, videosNeedingResults, registerMetricsRoutes } from './metrics.js';
@@ -78,6 +79,7 @@ function hydrate(video) {
     tags,
     is_short: isShort(tags),
     skip_shorts: !!video.skip_shorts,
+    ...youtubeFields(video, isShort(tags)),
     overdue: !!video.publish_date && video.status !== 'Published' && video.publish_date < localToday(),
     styles: stylesForVideo.all(video.id).map(({ preview_file, ...s }) => ({ ...s, preview_url: previewUrl(preview_file) })),
     folder_exists: folderExists(video.resources_path),
@@ -100,7 +102,7 @@ function validateVideo(body) {
   const resources_path = String(body.resources_path ?? '').trim();
   const status = STATUSES.includes(body.status) ? body.status : 'Idea';
   const ids = (a) => (Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []);
-  return { title, resources_path, status, publish_date: parsePublishDate(body), parent_id: parseParentId(body), skip_shorts: 'skip_shorts' in body ? !!body.skip_shorts : undefined, strategies: parseStrategies(body), tagIds: ids(body.tag_ids), styleIds: ids(body.style_ids) };
+  return { title, resources_path, status, publish_date: parsePublishDate(body), parent_id: parseParentId(body), skip_shorts: 'skip_shorts' in body ? !!body.skip_shorts : undefined, youtube_id: 'youtube_url' in body ? parseYouTubeId(body.youtube_url) : undefined, strategies: parseStrategies(body), tagIds: ids(body.tag_ids), styleIds: ids(body.style_ids) };
 }
 
 function setSkipShorts(videoId, skip) {
@@ -220,6 +222,7 @@ route('POST', '/api/videos', async (req) => {
     syncChecklist(Number(r.lastInsertRowid));
     setParent(Number(r.lastInsertRowid), v.parent_id ?? null);
     if (v.skip_shorts) setSkipShorts(Number(r.lastInsertRowid), true);
+    if (v.youtube_id) setYouTubeId(Number(r.lastInsertRowid), v.youtube_id);
     syncPromo(Number(r.lastInsertRowid));
     return Number(r.lastInsertRowid);
   });
@@ -240,6 +243,7 @@ route('PUT', '/api/videos/:id', async (req, { id }) => {
     syncChecklist(Number(id));
     setParent(Number(id), v.parent_id);
     if (v.skip_shorts !== undefined) setSkipShorts(Number(id), v.skip_shorts);
+    if (v.youtube_id !== undefined) setYouTubeId(Number(id), v.youtube_id);
     syncPromo(Number(id));
   });
   return getVideo(Number(id));
@@ -304,6 +308,7 @@ registerPromotionRoutes({ route, HttpError, readJson, getVideo });
 registerGrowthRoutes({ route, getVideo });
 registerProviderRoutes({ route, readJson });
 registerAssistantRoutes({ route, readJson, port: PORT });
+registerYouTubeRoutes({ route, readJson, port: PORT });
 
 // Send a sample reminder, so you can check macOS shows them (System Settings → Notifications → Script Editor).
 route('POST', '/api/notify/test', async () => ({ ok: await showNotification('Reminders are working', 'You will see one of these when a post or a Short is due.') }));
@@ -503,6 +508,7 @@ async function serveStatic(res, pathname) {
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
+    if (url.pathname === '/api/youtube/callback' && req.method === 'GET') return await handleCallback(req, res, url);
     if (url.pathname.startsWith('/api/')) {
       for (const r of routes) {
         const m = r.method === req.method && url.pathname.match(r.re);
@@ -528,4 +534,5 @@ createServer(async (req, res) => {
 }).listen(PORT, HOST, () => {
   console.log(`Cutlist running at http://localhost:${PORT}`);
   if (process.env.CUTLIST_NO_REMINDERS !== '1') startReminders();
+  if (process.env.CUTLIST_NO_YOUTUBE_SYNC !== '1') startYouTubeSync();
 });

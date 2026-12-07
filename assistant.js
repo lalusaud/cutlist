@@ -95,7 +95,7 @@ const strategyId = async (name) => (name ? byName(await api('GET', '/strategies'
 
 const brief = (v) => ({
   id: v.id, slug: v.slug, title: v.title, status: v.status, publish_date: v.publish_date, resources_path: v.resources_path,
-  is_short: v.is_short, ...(v.is_short ? {} : { skip_shorts: !!v.skip_shorts }), promotes: v.parent ? { id: v.parent.id, title: v.parent.title } : null,
+  is_short: v.is_short, ...(v.is_short ? {} : { skip_shorts: !!v.skip_shorts }), youtube_url: v.youtube_url ?? null, promotes: v.parent ? { id: v.parent.id, title: v.parent.title } : null,
   tags: v.tags?.map((t) => t.name), styles: v.styles?.map((s) => s.name),
   strategy: v.strategy?.name ?? null, second_strategy: v.strategy2?.name ?? null, needs: v.scope_missing,
 });
@@ -133,7 +133,8 @@ const TOOLS = [
     S({ title: str('Title'), publish_date: str('Planned publish day, YYYY-MM-DD'), resources_path: str('Folder on this Mac with its files'),
       tags: strs('Tag names; missing tags are created'), styles: strs('Style names'), strategy: str('Main strategy name'),
       second_strategy: str('Optional second strategy name'), promotes: str('For a Short: the full-length video it points to (id, slug or title)'),
-      skip_shorts: { type: 'boolean', description: 'true if this full-length video will get no Shorts' } }, ['title']),
+      skip_shorts: { type: 'boolean', description: 'true if this full-length video will get no Shorts' },
+      youtube_url: str('Its YouTube link or video ID, once it is uploaded') }, ['title']),
     async (a) => {
       const created = [];
       const body = { title: a.title, status: 'Idea', resources_path: a.resources_path || '', publish_date: a.publish_date || null,
@@ -141,14 +142,16 @@ const TOOLS = [
         strategy_id: await strategyId(a.strategy), strategy2_id: await strategyId(a.second_strategy) };
       if (a.promotes) body.parent_id = (await findVideo(a.promotes)).id;
       if (a.skip_shorts) body.skip_shorts = true;
+      if (a.youtube_url) body.youtube_url = a.youtube_url;
       const v = await api('POST', '/videos', body);
       return { result: { created: brief(v), new_tags: created }, ui: { text: `Created video “${v.title}”`, href: link(v) } };
     }],
-  ['update_video', 'Change a video: title, status (stage), publish date, folder, tags, styles, strategies, the video a Short promotes, or whether a full-length video skips Shorts. Only the fields given change.',
+  ['update_video', 'Change a video: title, status (stage), publish date, folder, tags, styles, strategies, the video a Short promotes, whether a full-length video skips Shorts, or its YouTube link. Only the fields given change.',
     S({ video: VIDEO, title: str('New title'), status: str('Idea, Scripting, Filming, Editing or Published'), publish_date: str('YYYY-MM-DD, or empty to clear'),
       resources_path: str('Folder'), tags: strs('Replace the tags with these'), styles: strs('Replace the styles with these'),
       strategy: str('Main strategy'), second_strategy: str('Second strategy'), promotes: str('Full-length video this Short points to'),
-      skip_shorts: { type: 'boolean', description: 'true: this full-length video gets no Shorts (no reminders to cut them); false: back to the usual Shorts target' } }, ['video']),
+      skip_shorts: { type: 'boolean', description: 'true: this full-length video gets no Shorts (no reminders to cut them); false: back to the usual Shorts target' },
+      youtube_url: str('Its YouTube link or 11-character video ID; empty to remove the link') }, ['video']),
     async (a) => {
       const v = await findVideo(a.video);
       const created = [];
@@ -164,6 +167,7 @@ const TOOLS = [
       }
       if (a.promotes) body.parent_id = (await findVideo(a.promotes)).id;
       if (typeof a.skip_shorts === 'boolean') body.skip_shorts = a.skip_shorts;
+      if ('youtube_url' in a) body.youtube_url = a.youtube_url || '';
       const out = await api('PUT', `/videos/${v.id}`, body);
       return { result: { updated: brief(out), new_tags: created }, ui: { text: `Updated “${out.title}”`, href: link(out) } };
     }],
@@ -268,6 +272,14 @@ const TOOLS = [
       await api('PUT', `/videos/${v.id}/metrics/${encodeURIComponent(period)}`, body);
       return { result: 'logged', ui: { text: `Logged ${period} numbers for “${v.title}”`, href: link(v) } };
     }],
+  ['pull_youtube_numbers', "Pull a published video's 48h and 30d numbers from YouTube Analytics (views, likes, comments, average view duration, % viewed, subscribers gained) plus its live totals. Needs YouTube connected in Settings and the video's YouTube link. Impressions and CTR are not available this way. Numbers typed by hand are kept unless overwrite is true; only overwrite if the user asks.",
+    S({ video: VIDEO, overwrite: { type: 'boolean', description: 'Replace numbers that were typed by hand' } }, ['video']),
+    async ({ video, overwrite }) => {
+      const v = await findVideo(video);
+      const r = await api('POST', `/videos/${v.id}/youtube`, { overwrite: !!overwrite });
+      const pulled = r.results.filter((x) => x.state === 'pulled').map((x) => x.period);
+      return { result: r, ui: { text: pulled.length ? `Pulled ${pulled.join(' and ')} numbers for “${v.title}”` : `Checked YouTube for “${v.title}”`, href: link(v) } };
+    }],
 ].map(([name, description, parameters, run]) => ({ name, description, parameters, run }));
 
 const toolDefs = TOOLS.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }));
@@ -282,6 +294,7 @@ How to work:
 - You cannot delete anything. If the user wants something removed, say where in the app to do it.
 - Before creating something, look at what exists (list_videos, list_styles, get_style) so names and shapes match.
 - A video can only leave Idea once it has a strategy with its questions answered and a brief with an audience and a hook. To move one on, fill those in first.
+- Numbers can come straight from YouTube with pull_youtube_numbers once a video has its YouTube link; impressions and CTR still have to be typed from Studio.
 - Dates are YYYY-MM-DD. A Short is a video tagged "YouTube Shorts"; link it to the full video it promotes.
 - A style is a theme JSON. To make one from a reference video: read an existing style with get_style to follow its shape; call look_at_video on the reference, then look closer at parts that change (the opening, title cards, transitions); describe what you actually see: hex colours sampled from the frames, likely fonts, layout and margins, shot types with timings, captions, motion. Vertical video → format "short", landscape → "video". Put a "reference" object in the theme naming the file and what you analysed. Only set the reference as the style's preview if the user asks.${provider.vision ? '' : '\n- The current model cannot see images, so look_at_video only returns file details. Say so if a task needs to see the video.'}
 - A message may include the page the user is looking at, inside <page> tags. Use it to know what "this", "here" or "these" means; use the tools to change anything or to get details the page does not show.

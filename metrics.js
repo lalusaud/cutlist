@@ -67,7 +67,7 @@ export function parseMetrics(body) {
 const metricRow = db.prepare('SELECT * FROM video_metrics WHERE video_id = ? AND period = ?');
 
 const metricsRows = db.prepare(`
-  SELECT id, period, ${METRIC_FIELDS.join(', ')}, note, noted_at
+  SELECT id, period, ${METRIC_FIELDS.join(', ')}, note, noted_at, source, updated_at
   FROM video_metrics WHERE video_id = ?
   ORDER BY CASE period WHEN '48h' THEN 0 WHEN '30d' THEN 1 ELSE 2 END, created_at, id
 `);
@@ -105,6 +105,7 @@ export function saveMetrics(videoId, period, body) {
         ${METRIC_FIELDS.map((f) => `${f} = excluded.${f}`).join(', ')},
         note = excluded.note,
         noted_at = CASE WHEN ? THEN ? ELSE noted_at END,
+        source = 'manual',
         updated_at = datetime('now')
     `).run(videoId, p, ...METRIC_FIELDS.map((f) => values[f]), note, day, wasEmpty ? 1 : 0, day);
   }

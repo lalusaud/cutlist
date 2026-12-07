@@ -37,6 +37,12 @@
         <input name="resources_path" placeholder="/Users/you/Videos/my-project" autocomplete="off" spellcheck="false" />
         <small>Full path to the folder on this computer that holds footage, scripts and assets. <code>~</code> works too.</small>
       </label>
+      <label>YouTube link
+        <input name="youtube_url" placeholder="https://youtu.be/… or the video ID" autocomplete="off" spellcheck="false" />
+        <small id="yt-pick-wrap" hidden>Or pick it from your channel:
+          <select id="yt-pick" aria-label="Pick the video from your channel"><option value="">Loading your uploads…</option></select></small>
+        <small id="yt-link-help">Once it's on YouTube, paste its link here so Cutlist can pull its numbers.</small>
+      </label>
       <div class="row-2">
         <label>Status
           <select name="status"></select>

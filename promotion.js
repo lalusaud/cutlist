@@ -3,6 +3,7 @@
 // the date moves every open task with it.
 import { db } from './db.js';
 import { getSettings, isShort, localToday } from './schedule.js';
+import { isConnected, checkpointWindow } from './youtube.js';
 import { METRIC_FIELDS } from './metrics.js';
 
 export const PLATFORMS = {
@@ -151,7 +152,8 @@ export function dueItems({ until = null } = {}) {
   const today = localToday();
   const settings = getSettings();
   const items = [];
-  const videos = db.prepare('SELECT id, slug, title, status, publish_date, parent_id, skip_shorts FROM videos').all();
+  const videos = db.prepare('SELECT id, slug, title, status, publish_date, parent_id, skip_shorts, youtube_id FROM videos').all();
+  const autoPull = isConnected();
   const shortsCount = db.prepare('SELECT COUNT(*) AS n FROM videos WHERE parent_id = ?');
   const metricRow = db.prepare('SELECT * FROM video_metrics WHERE video_id = ? AND period = ?');
   const ref = (v) => ({ video_id: v.id, slug: v.slug, video_title: v.title, is_short: videoIsShort(v.id, settings) });
@@ -176,8 +178,12 @@ export function dueItems({ until = null } = {}) {
     if (v.status === 'Published' && v.publish_date) {
       for (const [period, days, label] of [['48h', 2, '48-hour'], ['30d', 30, '30-day']]) {
         if (!hasNumbers(metricRow.get(v.id, period))) {
-          items.push({ key: `results:${v.id}:${period}`, kind: 'results', due: addDays(v.publish_date, days), ...ref(v),
-            text: `Log the ${label} numbers from YouTube Studio` });
+          // A linked video's numbers come in on their own once YouTube has them, so only
+          // remind if that has not happened a day after they should have.
+          const pulled = autoPull && v.youtube_id;
+          const w = checkpointWindow(v.publish_date, period);
+          items.push({ key: `results:${v.id}:${period}`, kind: 'results', due: pulled ? addDays(w.ready_on, 1) : addDays(v.publish_date, days), ...ref(v),
+            text: pulled ? `The ${label} numbers did not come in from YouTube: pull them on the video's page` : `Log the ${label} numbers from YouTube Studio` });
         }
       }
     }

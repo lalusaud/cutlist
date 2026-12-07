@@ -892,3 +892,21 @@ dialog .row-2 input, dialog .row-2 select { width: 100%; min-width: 0; box-sizin
 .skip-shorts { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .skip-shorts input { margin: 0; accent-color: var(--accent, currentColor); }
 .shorts-skipped .shorts-list { opacity: .6; }
+
+/* YouTube */
+.yt-line a, .yt-line .link { display: inline-flex; align-items: center; gap: 5px; }
+.yt-line svg, .snap-state svg { width: 15px; height: 15px; vertical-align: -3px; }
+.results-actions { display: flex; align-items: center; gap: 10px; }
+.yt-pull-state:empty { display: none; }
+.btn.busy svg { animation: spin 1s linear infinite; }
+.yt-steps { margin: 0 0 14px; padding-left: 20px; line-height: 1.6; font-size: 13.5px; }
+.yt-client-form { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; }
+.yt-client-form .grow { flex: 1 1 260px; }
+.yt-status { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.yt-card .row-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.yt-help summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.yt-help[open] { flex-basis: 100%; margin-top: 8px; }
+.ok-chip { display: inline-flex; align-items: center; gap: 4px; }
+.ok-chip svg { width: 14px; height: 14px; }
+#yt-pick-wrap { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#yt-pick-wrap select { max-width: 100%; flex: 1; }
