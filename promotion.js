@@ -1,7 +1,7 @@
 // Promotion: what to post where after a video goes out, what is due today, and the
 // reminders that tell you so. Tasks come from a plan keyed to the publish date, so moving
 // the date moves every open task with it.
-import { db } from './db.js';
+import { db, registerSchema } from './db.js';
 import { getSettings, isShort, localToday } from './schedule.js';
 import { isConnected, checkpointWindow } from './youtube.js';
 import { METRIC_FIELDS } from './metrics.js';
@@ -36,34 +36,36 @@ const PLAN = {
 };
 export const planFor = (kind) => PLAN[kind];
 
-db.exec(`
-  -- Promotion tasks. plan_key is set for tasks made from the plan (due = publish date + offset_days);
-  -- custom tasks have no plan_key and carry their own due_date.
-  CREATE TABLE IF NOT EXISTS promo_tasks (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    video_id    INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
-    plan_key    TEXT,
-    platform    TEXT NOT NULL DEFAULT '',
-    text        TEXT NOT NULL,
-    offset_days INTEGER,
-    due_date    TEXT,
-    state       TEXT NOT NULL DEFAULT 'open',   -- open | done | skipped
-    post_url    TEXT NOT NULL DEFAULT '',
-    done_at     TEXT,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (video_id, plan_key)
-  );
-  CREATE INDEX IF NOT EXISTS idx_promo_video ON promo_tasks (video_id);
+registerSchema(function promotionSchema() {
+  db.exec(`
+    -- Promotion tasks. plan_key is set for tasks made from the plan (due = publish date + offset_days);
+    -- custom tasks have no plan_key and carry their own due_date.
+    CREATE TABLE IF NOT EXISTS promo_tasks (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      video_id    INTEGER NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+      plan_key    TEXT,
+      platform    TEXT NOT NULL DEFAULT '',
+      text        TEXT NOT NULL,
+      offset_days INTEGER,
+      due_date    TEXT,
+      state       TEXT NOT NULL DEFAULT 'open',   -- open | done | skipped
+      post_url    TEXT NOT NULL DEFAULT '',
+      done_at     TEXT,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (video_id, plan_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_promo_video ON promo_tasks (video_id);
 
-  -- The last local day a reminder went out for each due item, so each one nags once a day at most.
-  CREATE TABLE IF NOT EXISTS notify_log (key TEXT PRIMARY KEY, day TEXT NOT NULL);
-`);
-{
-  const def = db.prepare('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)');
-  def.run('promo_platforms', Object.keys(PLATFORMS).join(','));
-  def.run('notify_enabled', '1');
-  def.run('notify_hour', '9');
-}
+    -- The last local day a reminder went out for each due item, so each one nags once a day at most.
+    CREATE TABLE IF NOT EXISTS notify_log (key TEXT PRIMARY KEY, day TEXT NOT NULL);
+  `);
+  {
+    const def = db.prepare('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)');
+    def.run('promo_platforms', Object.keys(PLATFORMS).join(','));
+    def.run('notify_enabled', '1');
+    def.run('notify_hour', '9');
+  }
+});
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STATES = ['open', 'done', 'skipped'];

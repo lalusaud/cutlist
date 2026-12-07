@@ -6,43 +6,47 @@ import { unlink, rename } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { join, extname, basename } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { db } from './db.js';
+import { db, registerSchema, dataDir, HOSTED, context as requestContext, internalHeaders } from './db.js';
+// Hosted: each person has a daily allowance of messages to the hosted model.
+const accounts = HOSTED ? await import('./accounts.js') : null;
 import { localToday } from './schedule.js';
 import { getProvider, authHeaders } from './ai-providers.js';
 import {
   uploadsDir, listDir, readText, extractFrames, prepareImage, frameDataUrl, safePath, probe,
-  DEFAULT_FILES_ROOT, VIDEO_EXTS, IMAGE_EXTS,
+  DEFAULT_FILES_ROOT, VIDEO_EXTS, IMAGE_EXTS, filesRootFor,
 } from './media-tools.js';
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS ai_chats (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    title       TEXT NOT NULL DEFAULT 'New chat',
-    provider_id INTEGER REFERENCES ai_providers(id) ON DELETE SET NULL,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  -- role: user | assistant | tool. images: JSON list of frame files shown to the model.
-  -- tool_calls: the assistant's calls (OpenAI shape). meta: what the UI shows for a tool step.
-  CREATE TABLE IF NOT EXISTS ai_messages (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    chat_id      INTEGER NOT NULL REFERENCES ai_chats(id) ON DELETE CASCADE,
-    role         TEXT NOT NULL,
-    content      TEXT NOT NULL DEFAULT '',
-    images       TEXT NOT NULL DEFAULT '[]',
-    tool_calls   TEXT,
-    tool_call_id TEXT,
-    tool_name    TEXT,
-    meta         TEXT,
-    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE INDEX IF NOT EXISTS idx_ai_messages_chat ON ai_messages (chat_id, id);
-`);
-db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('ai_files_root', ?)").run(DEFAULT_FILES_ROOT);
+registerSchema(function assistantSchema() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_chats (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      title       TEXT NOT NULL DEFAULT 'New chat',
+      provider_id INTEGER REFERENCES ai_providers(id) ON DELETE SET NULL,
+      created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- role: user | assistant | tool. images: JSON list of frame files shown to the model.
+    -- tool_calls: the assistant's calls (OpenAI shape). meta: what the UI shows for a tool step.
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id      INTEGER NOT NULL REFERENCES ai_chats(id) ON DELETE CASCADE,
+      role         TEXT NOT NULL,
+      content      TEXT NOT NULL DEFAULT '',
+      images       TEXT NOT NULL DEFAULT '[]',
+      tool_calls   TEXT,
+      tool_call_id TEXT,
+      tool_name    TEXT,
+      meta         TEXT,
+      created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_messages_chat ON ai_messages (chat_id, id);
+  `);
+  db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('ai_files_root', ?)").run(DEFAULT_FILES_ROOT);
+});
 
 const MAX_STEPS = 24;
 const bad = (m, status = 400) => { const e = new Error(m); e.status = status; return e; };
-const filesRoot = () => db.prepare("SELECT value FROM app_settings WHERE key = 'ai_files_root'").get()?.value || DEFAULT_FILES_ROOT;
+const filesRoot = () => filesRootFor(db.prepare("SELECT value FROM app_settings WHERE key = 'ai_files_root'").get()?.value);
 
 // ---------- the app's own API, from the inside ----------
 
@@ -50,7 +54,7 @@ let API_BASE = 'http://127.0.0.1:4321/api';
 async function api(method, path, body) {
   const res = await fetch(API_BASE + path, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    headers: { ...internalHeaders(), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -99,7 +103,7 @@ const brief = (v) => ({
   tags: v.tags?.map((t) => t.name), styles: v.styles?.map((s) => s.name),
   strategy: v.strategy?.name ?? null, second_strategy: v.strategy2?.name ?? null, needs: v.scope_missing,
 });
-const link = (v) => `#/videos/${v.slug || v.id}`;
+const link = (v) => `/videos/${v.slug || v.id}`;
 
 // ---------- tools ----------
 
@@ -210,14 +214,14 @@ const TOOLS = [
     S({ name: str('Style name'), format: str('video or short'), theme: { type: 'object', description: 'The theme', additionalProperties: true } }, ['name', 'format', 'theme']),
     async ({ name, format, theme }) => {
       const s = await api('POST', '/styles', { name, format, theme });
-      return { result: { created: s.name, id: s.id, file: s.json_path }, ui: { text: `Created style “${s.name}”`, href: '#/settings' } };
+      return { result: { created: s.name, id: s.id, file: s.json_path }, ui: { text: `Created style “${s.name}”`, href: '/settings' } };
     }],
   ['update_style', "Change a style's name, format or theme (the theme is replaced as a whole).",
     S({ style: str('Style name or id'), name: str('New name'), format: str('video or short'), theme: { type: 'object', additionalProperties: true } }, ['style']),
     async (a) => {
       const old = byName(await api('GET', '/styles'), a.style, 'style');
       const s = await api('PUT', `/styles/${old.id}`, { name: a.name ?? old.name, format: a.format ?? old.format, theme: a.theme ?? old.theme });
-      return { result: { updated: s.name }, ui: { text: `Updated style “${s.name}”`, href: '#/settings' } };
+      return { result: { updated: s.name }, ui: { text: `Updated style “${s.name}”`, href: '/settings' } };
     }],
   ['set_style_preview', "Use a video file on this Mac as a style's preview video (copied into Cutlist).", S({ style: str('Style name or id'), file_path: str('Path to the video') }, ['style', 'file_path']),
     async ({ style, file_path }) => {
@@ -225,9 +229,9 @@ const TOOLS = [
       const file = safePath(file_path, filesRoot());
       const type = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v' }[extname(file).toLowerCase()];
       if (!type) throw bad('The preview must be mp4, webm, mov or m4v');
-      const res = await fetch(`${API_BASE}/styles/${s.id}/preview`, { method: 'PUT', headers: { 'Content-Type': type, 'Content-Length': String(statSync(file).size) }, body: createReadStream(file), duplex: 'half' });
+      const res = await fetch(`${API_BASE}/styles/${s.id}/preview`, { method: 'PUT', headers: { ...internalHeaders(), 'Content-Type': type, 'Content-Length': String(statSync(file).size) }, body: createReadStream(file), duplex: 'half' });
       if (!res.ok) throw bad((await res.json().catch(() => ({}))).error || 'Upload failed');
-      return { result: 'preview set', ui: { text: `Set the preview of “${s.name}”`, href: '#/settings' } };
+      return { result: 'preview set', ui: { text: `Set the preview of “${s.name}”`, href: '/settings' } };
     }],
   ['look_at_video', 'Look at a video file: returns its length, size and frame rate, and shows you evenly spaced frames from it. Use start/end (seconds) to look closer at one part.',
     S({ file_path: str('Path to the video'), frames: numP('How many frames, 1–12 (default 6)'), start: numP('Seconds, default 0'), end: numP('Seconds, default the end') }, ['file_path']),
@@ -304,7 +308,9 @@ How to work:
 // ---------- chats ----------
 
 const chatRow = (id) => db.prepare('SELECT * FROM ai_chats WHERE id = ?').get(Number(id));
-const running = new Map(); // chat id → { controller, partial, step }
+const running = new Map(); // workspace + chat id → { controller, partial, step }
+// Chat ids repeat across workspaces, so the key names the workspace too.
+const runKey = (id) => `${dataDir()}#${Number(id)}`;
 
 function addMessage(chatId, m) {
   const r = db.prepare('INSERT INTO ai_messages (chat_id, role, content, images, tool_calls, tool_call_id, tool_name, meta, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -321,7 +327,7 @@ const messagesOf = (chatId) => db.prepare('SELECT * FROM ai_messages WHERE chat_
 export function getChat(id) {
   const c = chatRow(id);
   if (!c) throw bad('Chat not found', 404);
-  const r = running.get(c.id);
+  const r = running.get(runKey(c.id));
   return {
     ...c,
     running: !!r, partial: r?.partial ?? '', step: r?.step ?? null, error: r ? null : c.error ?? null,
@@ -333,9 +339,11 @@ export function getChat(id) {
     })),
   };
 }
-if (!db.prepare('PRAGMA table_info(ai_chats)').all().some((c) => c.name === 'error')) db.exec('ALTER TABLE ai_chats ADD COLUMN error TEXT');
-// context: JSON { url, title, text } of the page the message was sent from (the floating assistant).
-if (!db.prepare('PRAGMA table_info(ai_messages)').all().some((c) => c.name === 'context')) db.exec('ALTER TABLE ai_messages ADD COLUMN context TEXT');
+registerSchema(function assistantColumns() {
+  if (!db.prepare('PRAGMA table_info(ai_chats)').all().some((c) => c.name === 'error')) db.exec('ALTER TABLE ai_chats ADD COLUMN error TEXT');
+  // context: JSON { url, title, text } of the page the message was sent from (the floating assistant).
+  if (!db.prepare('PRAGMA table_info(ai_messages)').all().some((c) => c.name === 'context')) db.exec('ALTER TABLE ai_messages ADD COLUMN context TEXT');
+});
 
 // Our stored history in the OpenAI chat-completions shape. Images from tool results go in a
 // user message after the tool replies, since most servers only accept images from the user.
@@ -439,7 +447,7 @@ async function runTool(call, ctx) {
 async function runChat(chatId) {
   const chat = chatRow(chatId);
   const state = { controller: new AbortController(), partial: '', step: 'Thinking…' };
-  running.set(chatId, state);
+  running.set(runKey(chatId), state);
   db.prepare('UPDATE ai_chats SET error = NULL WHERE id = ?').run(chatId);
   try {
     const provider = getProvider(chat.provider_id);
@@ -460,20 +468,22 @@ async function runChat(chatId) {
   } catch (e) {
     db.prepare('UPDATE ai_chats SET error = ? WHERE id = ?').run(e.name === 'AbortError' ? 'Stopped.' : e.message, chatId);
   } finally {
-    running.delete(chatId);
+    running.delete(runKey(chatId));
   }
 }
 
 // ---------- routes ----------
 
-const MAX_UPLOAD = 4 * 1024 * 1024 * 1024;
+const MAX_UPLOAD = HOSTED ? (Number(process.env.CUTLIST_MAX_UPLOAD_MB) || 500) * 1024 * 1024 : 4 * 1024 * 1024 * 1024;
+const MAX_UPLOAD_TEXT = HOSTED ? `${Math.round(MAX_UPLOAD / 1048576)} MB` : '4 GB';
 const MAX_PAGE_CHARS = 20000;
 
 // { url, title, text } from the browser; anything else is dropped.
 function parseContext(c) {
   if (!c || typeof c !== 'object') return null;
   const url = String(c.url ?? '').slice(0, 300);
-  if (!url.startsWith('#/')) return null;
+  // A page of the app: /videos/my-video (older pages sent #/videos/my-video).
+  if (!/^#?\/[\w\-/.%]*$/.test(url)) return null;
   return { url, title: String(c.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) || url, text: String(c.text ?? '').slice(0, MAX_PAGE_CHARS) };
 }
 
@@ -487,14 +497,15 @@ export function registerAssistantRoutes({ route, readJson, port }) {
   route('POST', '/api/ai/chats', async (req) => {
     const body = await readJson(req);
     const provider = getProvider(body.provider_id || null);
-    const id = Number(db.prepare('INSERT INTO ai_chats (provider_id) VALUES (?)').run(provider.id).lastInsertRowid);
+    // The hosted model is not a row in ai_providers, so hosted chats store no provider.
+    const id = Number(db.prepare('INSERT INTO ai_chats (provider_id) VALUES (?)').run(provider.id || null).lastInsertRowid);
     return [201, getChat(id)];
   });
 
   route('GET', '/api/ai/chats/:id', (_r, { id }) => getChat(id));
 
   route('DELETE', '/api/ai/chats/:id', (_r, { id }) => {
-    running.get(Number(id))?.controller.abort();
+    running.get(runKey(id))?.controller.abort();
     db.prepare('DELETE FROM ai_chats WHERE id = ?').run(Number(id));
     return { ok: true };
   });
@@ -503,17 +514,19 @@ export function registerAssistantRoutes({ route, readJson, port }) {
   route('POST', '/api/ai/chats/:id/messages', async (req, { id }) => {
     const chat = chatRow(id);
     if (!chat) throw bad('Chat not found', 404);
-    if (running.has(chat.id)) throw bad('Still working on the last message', 409);
+    if (running.has(runKey(chat.id))) throw bad('Still working on the last message', 409);
     const body = await readJson(req);
     const text = String(body.text ?? '').trim();
     if (!text) throw bad('Type a message');
-    if (body.provider_id) db.prepare('UPDATE ai_chats SET provider_id = ? WHERE id = ?').run(getProvider(body.provider_id).id, chat.id);
+    if (body.provider_id) db.prepare('UPDATE ai_chats SET provider_id = ? WHERE id = ?').run(getProvider(body.provider_id).id || null, chat.id);
     // Attached files are named in the message; attached images are shown too.
     const files = (Array.isArray(body.attachments) ? body.attachments : []).map((p) => safePath(p, filesRoot()));
     const images = [];
     for (const f of files) if (IMAGE_EXTS.includes(extname(f).toLowerCase())) images.push((await prepareImage(f, filesRoot())).path);
     const note = files.length ? `\n\n[Attached: ${files.map((f) => `${f}${VIDEO_EXTS.includes(extname(f).toLowerCase()) ? ' (video, use look_at_video)' : ''}`).join(', ')}]` : '';
     const context = parseContext(body.context);
+    // Counted only once the message is sure to go to the model.
+    if (accounts) accounts.takeAiMessage(requestContext().user.id);
     addMessage(chat.id, { role: 'user', content: text + note, images, context, meta: files.length ? { attachments: files.map((f) => basename(f)) } : null });
     if (chat.title === 'New chat') db.prepare('UPDATE ai_chats SET title = ? WHERE id = ?').run(text.slice(0, 60), chat.id);
     runChat(chat.id);
@@ -521,7 +534,7 @@ export function registerAssistantRoutes({ route, readJson, port }) {
   });
 
   route('POST', '/api/ai/chats/:id/stop', (_r, { id }) => {
-    running.get(Number(id))?.controller.abort();
+    running.get(runKey(id))?.controller.abort();
     return { ok: true };
   });
 
@@ -530,20 +543,21 @@ export function registerAssistantRoutes({ route, readJson, port }) {
     const name = basename(String(url.searchParams.get('name') || 'file')).replace(/[^\w.\- ]+/g, '_').slice(-80) || 'file';
     const ext = extname(name).toLowerCase();
     if (![...VIDEO_EXTS, ...IMAGE_EXTS, '.md', '.txt', '.srt', '.vtt', '.json'].includes(ext)) throw bad('Attach a video, an image or a text file');
-    if (Number(req.headers['content-length']) > MAX_UPLOAD) throw bad('That file is larger than 4 GB', 413);
-    const file = join(uploadsDir, `${randomBytes(3).toString('hex')}-${name}`);
+    if (Number(req.headers['content-length']) > MAX_UPLOAD) throw bad(`That file is larger than ${MAX_UPLOAD_TEXT}`, 413);
+    const file = join(uploadsDir(), `${randomBytes(3).toString('hex')}-${name}`);
     const tmp = `${file}.part`;
     let bytes = 0;
     try {
       await pipeline(req, async function* (src) {
-        for await (const c of src) { bytes += c.length; if (bytes > MAX_UPLOAD) throw bad('That file is larger than 4 GB', 413); yield c; }
+        for await (const c of src) { bytes += c.length; if (bytes > MAX_UPLOAD) throw bad(`That file is larger than ${MAX_UPLOAD_TEXT}`, 413); yield c; }
       }, createWriteStream(tmp));
       if (!bytes) throw bad('Empty file');
       await rename(tmp, file);
     } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
     let info = null;
     if (VIDEO_EXTS.includes(ext)) info = await probe(file).catch(() => null);
-    return [201, { path: file, name, size: bytes, info }];
+    // Hosted, the name is enough (files resolve inside the workspace's uploads) and the server's paths stay private.
+    return [201, { path: HOSTED ? basename(file) : file, name, size: bytes, info }];
   });
 
   route('GET', '/api/ai/settings', () => ({ files_root: filesRoot() }));

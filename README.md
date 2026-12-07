@@ -65,3 +65,39 @@ Cutlist reads your analytics through your own Google Cloud project, so no one el
 
 The sync runs while the app is running (hourly check, one pull a day). Set `CUTLIST_NO_YOUTUBE_SYNC=1` to turn it off.
 
+
+## Hosted, for many creators
+
+The same code runs as a web app that creators sign up for. Set `CUTLIST_MODE=hosted` and it changes in these ways:
+
+- **Accounts.** People sign up with an email and password (confirmed by an emailed link, resettable by email) or with Google. Sessions are HttpOnly cookies; passwords are hashed with scrypt; sign-in, sign-up and reset are rate-limited.
+- **One workspace per creator, one database per workspace.** Each workspace (a channel) has its own SQLite file and folders under `data/workspaces/<id>/`; every request runs against the signed-in person's file only, so one creator's queries cannot reach another's data. People, sessions and memberships live in `data/accounts.db`. Deleting an account deletes the workspaces only it owns, files and all.
+- **Mac-only features are off.** Opening folders in Finder, notifications, and reading files on the server's disk. The assistant reads only files attached in that workspace. The resources folder is kept as a note.
+- **One hosted AI model**, paid for by you, with a daily message limit per person. Creators can't add their own providers (a server that fetches any URL it is given can be turned against its own network).
+- **YouTube** connects with the app's own Google client (the same one used for Google sign-in).
+- Requests from other sites are refused, and the usual security headers are sent.
+
+| Setting | What it is |
+|---|---|
+| `CUTLIST_MODE=hosted` | Turn on accounts and workspaces |
+| `CUTLIST_PUBLIC_URL` | The address people use, e.g. `https://cutlist.example.com` (links in emails, Google redirects, secure cookies) |
+| `CUTLIST_DATA` | Where data lives (default `./data`); put it on a persistent disk and back it up |
+| `HOST`, `PORT` | Where to listen (default `0.0.0.0:4321` when hosted); put a proxy that terminates HTTPS in front |
+| `CUTLIST_TRUST_PROXY=1` | Read the visitor's address from `X-Forwarded-For` (for rate limits) when behind a proxy |
+| `RESEND_API_KEY`, `MAIL_FROM` | Send email through Resend. Without a key, emails are written to `data/outbox.log` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A Google OAuth client of type **Web application**, with redirect URIs `<public url>/api/auth/google/callback` and `<public url>/api/youtube/callback`. Optional: without it, email sign-in only |
+| `CUTLIST_AI_BASE_URL`, `CUTLIST_AI_KEY`, `CUTLIST_AI_MODEL` | The hosted model (any OpenAI-compatible API); `CUTLIST_AI_VISION=1` if it reads images |
+| `CUTLIST_AI_DAILY_MESSAGES` | Messages per person per day (default 40) |
+| `CUTLIST_MAX_UPLOAD_MB` | Largest file a creator can attach (default 500) |
+
+Try it locally:
+
+```bash
+CUTLIST_MODE=hosted CUTLIST_DATA=./data-hosted PORT=4400 CUTLIST_PUBLIC_URL=http://localhost:4400 node server.js
+```
+
+Before inviting the public: Google must verify the OAuth client (YouTube's analytics scope is "sensitive"), and the app needs a privacy policy and terms that meet the YouTube API Services policies.
+
+## Addresses
+
+Pages have plain addresses, like `/videos/my-video` or `/videos?status=Published`. Old links with `#/` (bookmarks, saved chats) are rewritten when they open.

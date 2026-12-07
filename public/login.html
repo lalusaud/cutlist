@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in · Cutlist</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%230f766e'/><path d='M2.6 9.6L5.95 8.93L5.95 11.33L2.6 12ZM7.3 8.66L10.65 7.99L10.65 10.39L7.3 11.06ZM12 7.72L15.35 7.05L15.35 9.45L12 10.12ZM16.7 6.78L20.05 6.11L20.05 8.51L16.7 9.18Z' fill='%23fff'/><path d='M4.4 11.9H18.8a1.8 1.8 0 0 1 1.8 1.8V17.6a1.8 1.8 0 0 1 -1.8 1.8H4.4a1.8 1.8 0 0 1 -1.8 -1.8V13.7a1.8 1.8 0 0 1 1.8 -1.8Z' fill='%23fff'/></svg>" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="auth-page">
+  <main class="auth-box">
+    <div class="brand auth-brand">
+      <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.6 9.6L5.95 8.93L5.95 11.33L2.6 12ZM7.3 8.66L10.65 7.99L10.65 10.39L7.3 11.06ZM12 7.72L15.35 7.05L15.35 9.45L12 10.12ZM16.7 6.78L20.05 6.11L20.05 8.51L16.7 9.18Z" fill="currentColor"/><path d="M4.4 11.9H18.8a1.8 1.8 0 0 1 1.8 1.8V17.6a1.8 1.8 0 0 1 -1.8 1.8H4.4a1.8 1.8 0 0 1 -1.8 -1.8V13.7a1.8 1.8 0 0 1 1.8 -1.8Z" fill="currentColor"/></svg></span>
+      <span>Cutlist</span>
+    </div>
+    <p class="auth-tag muted">Plan, publish and grow your YouTube channel.</p>
+
+    <section class="card auth-card">
+      <h1 id="auth-title">Sign in</h1>
+      <p id="auth-note" class="auth-note" role="status" hidden></p>
+
+      <a id="google-btn" class="btn google-btn" href="/api/auth/google/start" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.2h5.9a5 5 0 0 1-2.2 3.3v2.7h3.6c2.1-1.9 3.3-4.8 3.3-8z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.8c-1 .7-2.2 1.1-3.7 1.1-2.9 0-5.3-1.9-6.2-4.5H2.1v2.8A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.8 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.1a11 11 0 0 0 0 9.8l3.7-2.8z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2.1 7.1l3.7 2.8C6.7 7.3 9.1 5.4 12 5.4z"/></svg>
+        Continue with Google
+      </a>
+      <div id="or" class="auth-or" hidden><span>or</span></div>
+
+      <form id="auth-form" novalidate>
+        <label data-field="name" hidden>Your name <input name="name" autocomplete="name" maxlength="80" /></label>
+        <label data-field="email">Email <input name="email" type="email" autocomplete="email" required /></label>
+        <label data-field="password">Password <input name="password" type="password" autocomplete="current-password" minlength="10" required /></label>
+        <p id="auth-error" class="auth-error" role="alert" hidden></p>
+        <button class="btn primary auth-submit" id="auth-submit">Sign in</button>
+      </form>
+
+      <p class="auth-links">
+        <button class="link" data-go="forgot">Forgot password?</button>
+        <span data-when="signin">New here? <button class="link" data-go="signup">Create an account</button></span>
+        <span data-when="signup forgot reset">Have an account? <button class="link" data-go="signin">Sign in</button></span>
+      </p>
+    </section>
+  </main>
+  <script type="module" src="/login.js"></script>
+</body>
+</html>

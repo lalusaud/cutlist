@@ -5,7 +5,11 @@
 // type), with a loopback redirect back to this server. The tokens stay in the local database.
 // Impressions and CTR are not offered by the Analytics API, so they are still typed by hand.
 import { createHash, randomBytes } from 'node:crypto';
-import { db } from './db.js';
+import { db, registerSchema, HOSTED, context } from './db.js';
+
+// Hosted, the app's own Google client (the one used for sign-in) connects every creator's channel.
+const HOSTED_CLIENT = HOSTED ? { id: process.env.GOOGLE_CLIENT_ID || '', secret: process.env.GOOGLE_CLIENT_SECRET || '' } : null;
+const PUBLIC_URL = (process.env.CUTLIST_PUBLIC_URL || '').replace(/\/+$/, '');
 import { localToday } from './schedule.js';
 import { METRIC_FIELDS, STD_PERIODS, saveMetrics } from './metrics.js';
 
@@ -16,33 +20,35 @@ const bad = (m, status = 400) => { const e = new Error(m); e.status = status; re
 // ---------- schema ----------
 
 // videos.youtube_id and video_metrics.source are added in db.js, before metrics.js reads them.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS youtube_auth (
-    id            INTEGER PRIMARY KEY CHECK (id = 1),
-    client_id     TEXT NOT NULL DEFAULT '',
-    client_secret TEXT NOT NULL DEFAULT '',
-    refresh_token TEXT NOT NULL DEFAULT '',
-    access_token  TEXT NOT NULL DEFAULT '',
-    expires_at    INTEGER NOT NULL DEFAULT 0,      -- ms since epoch
-    channel_id    TEXT NOT NULL DEFAULT '',
-    channel_title TEXT NOT NULL DEFAULT '',
-    uploads_id    TEXT NOT NULL DEFAULT '',        -- the channel's uploads playlist
-    connected_at  TEXT,
-    last_sync_at  TEXT,
-    last_sync_day TEXT,
-    last_error    TEXT NOT NULL DEFAULT ''
-  );
-  INSERT OR IGNORE INTO youtube_auth (id) VALUES (1);
-  -- The latest totals YouTube shows for a video (views, likes, comments right now).
-  CREATE TABLE IF NOT EXISTS youtube_stats (
-    video_id     INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
-    published_at TEXT,
-    views        INTEGER,
-    likes        INTEGER,
-    comments     INTEGER,
-    fetched_at   TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
+registerSchema(function youtubeSchema() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS youtube_auth (
+      id            INTEGER PRIMARY KEY CHECK (id = 1),
+      client_id     TEXT NOT NULL DEFAULT '',
+      client_secret TEXT NOT NULL DEFAULT '',
+      refresh_token TEXT NOT NULL DEFAULT '',
+      access_token  TEXT NOT NULL DEFAULT '',
+      expires_at    INTEGER NOT NULL DEFAULT 0,      -- ms since epoch
+      channel_id    TEXT NOT NULL DEFAULT '',
+      channel_title TEXT NOT NULL DEFAULT '',
+      uploads_id    TEXT NOT NULL DEFAULT '',        -- the channel's uploads playlist
+      connected_at  TEXT,
+      last_sync_at  TEXT,
+      last_sync_day TEXT,
+      last_error    TEXT NOT NULL DEFAULT ''
+    );
+    INSERT OR IGNORE INTO youtube_auth (id) VALUES (1);
+    -- The latest totals YouTube shows for a video (views, likes, comments right now).
+    CREATE TABLE IF NOT EXISTS youtube_stats (
+      video_id     INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+      published_at TEXT,
+      views        INTEGER,
+      likes        INTEGER,
+      comments     INTEGER,
+      fetched_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
+});
 
 // ---------- the link field ----------
 
@@ -99,7 +105,10 @@ const SCOPES = ['https://www.googleapis.com/auth/yt-analytics.readonly', 'https:
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
-const auth = () => db.prepare('SELECT * FROM youtube_auth WHERE id = 1').get();
+const auth = () => {
+  const a = db.prepare('SELECT * FROM youtube_auth WHERE id = 1').get();
+  return HOSTED_CLIENT ? { ...a, client_id: HOSTED_CLIENT.id, client_secret: HOSTED_CLIENT.secret } : a;
+};
 const setAuth = (fields) => {
   const keys = Object.keys(fields);
   db.prepare(`UPDATE youtube_auth SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = 1`).run(...keys.map((k) => fields[k]));
@@ -112,6 +121,7 @@ const pending = new Map();
 export function status(port) {
   const a = auth();
   return {
+    hosted: HOSTED,
     has_client: !!(a.client_id && a.client_secret),
     client_id: a.client_id,
     secret_hint: a.client_secret ? `…${a.client_secret.slice(-4)}` : '',
@@ -124,9 +134,10 @@ export function status(port) {
   };
 }
 
-const redirectUri = (port) => `http://127.0.0.1:${port}/api/youtube/callback`;
+const redirectUri = (port) => (HOSTED && PUBLIC_URL ? `${PUBLIC_URL}/api/youtube/callback` : `http://127.0.0.1:${port}/api/youtube/callback`);
 
 function saveClient(body) {
+  if (HOSTED) throw bad('The hosted app connects YouTube with its own Google client', 404);
   const a = auth();
   const client_id = String(body.client_id ?? a.client_id).trim();
   if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(client_id)) throw bad('The client ID ends in .apps.googleusercontent.com');
@@ -145,7 +156,7 @@ function startSignIn(port, back) {
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
   for (const [k, v] of pending) if (Date.now() - v.at > 600000) pending.delete(k);
-  pending.set(state, { verifier, redirect: redirectUri(port), back, at: Date.now() });
+  pending.set(state, { verifier, redirect: redirectUri(port), back, at: Date.now(), workspace: context().workspace?.id ?? null });
   const q = new URLSearchParams({
     client_id: a.client_id, redirect_uri: redirectUri(port), response_type: 'code', scope: SCOPES.join(' '),
     access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state,
@@ -206,6 +217,8 @@ export async function handleCallback(req, res, url) {
   const html = (code, title, body) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(page(title, body)); };
   if (!p) return html(400, 'Sign-in expired', 'Go back to Cutlist and click <b>Connect YouTube</b> again.');
   pending.delete(state);
+  // Hosted: the channel is saved to the workspace that asked for it, and only for the same person's session.
+  if ((context().workspace?.id ?? null) !== p.workspace) return html(400, 'Sign-in mismatch', 'Switch back to the workspace you connected from, and click <b>Connect YouTube</b> again.');
   if (url.searchParams.get('error')) {
     return html(400, 'YouTube was not connected', `Google said: ${escHtml(url.searchParams.get('error'))}. <a href="${p.back}">Back to Cutlist</a>`);
   }
@@ -366,11 +379,11 @@ export async function syncAll({ force = false } = {}) {
 }
 
 /** Checks hourly; the first check of each day pulls. */
-export function startYouTubeSync() {
-  const tick = () => syncAll().then((r) => {
+export function startYouTubeSync(each = (fn) => fn()) {
+  const tick = () => each(() => syncAll().then((r) => {
     if (r.pulled?.length) console.log(`[youtube] pulled ${r.pulled.map((p) => `${p.title} (${p.periods.join(', ')})`).join('; ')}`);
     if (r.errors?.length) console.error(`[youtube] ${r.errors.join(' · ')}`);
-  }).catch((e) => console.error('[youtube] sync failed:', e.message));
+  })).catch((e) => console.error('[youtube] sync failed:', e.message));
   setTimeout(tick, 15000);
   setInterval(tick, 60 * 60 * 1000).unref();
 }
@@ -384,8 +397,9 @@ export function registerYouTubeRoutes({ route, readJson, port }) {
     const body = await readJson(req);
     // Back to the page the user started from, on the same address they use (localhost or 127.0.0.1).
     const host = /^(localhost|127\.0\.0\.1):\d+$/.test(req.headers.host || '') ? req.headers.host : `127.0.0.1:${port}`;
-    const hash = typeof body.back === 'string' && body.back.startsWith('#/') ? body.back : '#/settings';
-    return startSignIn(port, `http://${host}/${hash}`);
+    // A page of the app to come back to, like /settings. Never another site.
+    const back = typeof body.back === 'string' && /^\/(?!\/)[\w\-/?=&.%]*$/.test(body.back) ? body.back : '/settings';
+    return startSignIn(port, HOSTED && PUBLIC_URL ? `${PUBLIC_URL}${back}` : `http://${host}${back}`);
   });
   route('POST', '/api/youtube/disconnect', async () => { await disconnect(); return status(port); });
   route('POST', '/api/youtube/sync', async () => ({ ...(await syncAll({ force: true })), status: status(port) }));

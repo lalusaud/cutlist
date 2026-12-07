@@ -41,7 +41,7 @@ test('a server that answers with no message still gets a sane one', async () => 
 });
 
 test('nothing can be typed and lost: every debounce is flushed on navigation', () => {
-  assert.match(src, /window\.addEventListener\('hashchange', flushSaves\)/, 'navigation flushes pending saves');
+  assert.match(src, /window\.addEventListener\('routechange', flushSaves\)/, 'navigation flushes pending saves');
   const flush = sourceOf('flushSaves');
   assert.match(flush, /pendingSaves\.clear\(\)/, 'the queue is emptied, so a flush cannot double-fire');
   assert.match(flush, /e\.run\(e\.body\)/, 'and the queued body is the one that gets sent');

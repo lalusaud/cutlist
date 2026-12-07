@@ -12,3 +12,4 @@ data/styles/media/*
 
 # Channel research scrapes: regenerable working data, not app source
 research/
+data-hosted/

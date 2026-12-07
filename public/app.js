@@ -15,9 +15,17 @@ async function api(path, { method = 'GET', body } = {}) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
+  // Hosted: the session ended (signed out elsewhere, or expired).
+  if (res.status === 401 && ME?.mode === 'hosted') { location.href = '/login.html'; return new Promise(() => {}); }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
+
+// Who is signed in. Locally this is just { mode: 'local' }; hosted it names the person and workspace.
+let ME = null;
+ME = await api('/auth/me').catch(() => ({ mode: 'local' }));
+const HOSTED_UI = ME.mode === 'hosted';
+document.body.classList.toggle('hosted', HOSTED_UI);
 
 let toastTimer;
 function toast(msg, kind = 'ok') {
@@ -86,14 +94,15 @@ const routes = {
 let lastPath = null;
 
 // A video's address uses its title slug; old ids still work.
-const videoHref = (v) => `#/videos/${v.slug || v.id}`;
+const videoHref = (v) => `/videos/${v.slug || v.id}`;
 async function router() {
-  const [, page = 'dashboard', id] = location.hash.split('?')[0].split('/');
+  const [, first, id] = location.pathname.split('/');
+  const page = first || 'dashboard';
   const key = page === 'videos' && id ? 'video' : page;
   const render = routes[key] || renderDashboard;
   document.querySelectorAll('[data-nav]').forEach((a) =>
     a.classList.toggle('active', a.dataset.nav === (key === 'video' ? 'videos' : page)));
-  const path = location.hash.split('?')[0];
+  const path = location.pathname;
   const newPage = path !== lastPath;
   lastPath = path;
   try {
@@ -109,7 +118,23 @@ async function router() {
     view.innerHTML = `<div class="empty"><h2>Something went wrong</h2><p>${esc(e.message)}</p></div>`;
   }
 }
-window.addEventListener('hashchange', router);
+// Pages have plain addresses (/videos/my-video). navigate() changes the address without
+// reloading; Back and Forward, and old #/ links, come through popstate and hashchange.
+function navigate(to, { replace = false } = {}) {
+  const same = to === location.pathname + location.search;
+  history[replace || same ? 'replaceState' : 'pushState'](null, '', to);
+  window.dispatchEvent(new Event('routechange'));
+}
+// Old addresses (#/videos/…) from bookmarks, emails and saved chats become plain ones.
+function fromHashAddress() {
+  if (!location.hash.startsWith('#/')) return false;
+  history.replaceState(null, '', location.hash.slice(1));
+  return true;
+}
+fromHashAddress();
+window.addEventListener('popstate', () => window.dispatchEvent(new Event('routechange')));
+window.addEventListener('hashchange', () => { if (fromHashAddress()) window.dispatchEvent(new Event('routechange')); });
+window.addEventListener('routechange', router);
 hydrateIcons();
 
 // ---------- dashboard ----------
@@ -132,7 +157,7 @@ async function renderDashboard() {
       <div class="stat"><span class="stat-ic s-film">${icon('loader')}</span><span>In progress</span><strong>${inProgress}</strong></div>
       <div class="stat"><span class="stat-ic s-pub">${icon('checkCircle')}</span><span>Published</span><strong>${d.byStatus.Published || 0}</strong></div>
       <div class="stat"><span class="stat-ic s-edit">${icon('brief')}</span><span>Need a brief</span><strong>${d.needsBrief}</strong></div>
-      <a class="stat" href="#/videos?results=open"><span class="stat-ic s-script">${icon('chart')}</span><span>Waiting for numbers</span><strong>${waiting.length}</strong></a>
+      <a class="stat" href="/videos?results=open"><span class="stat-ic s-script">${icon('chart')}</span><span>Waiting for numbers</span><strong>${waiting.length}</strong></a>
     </section>
 
     ${dueCard(due.items)}
@@ -140,7 +165,7 @@ async function renderDashboard() {
     ${scheduleCard(d.schedule)}
 
     ${d.needShorts.videos.length ? `<section class="card">
-      <div class="card-head"><h2>${icon('scissors')}Videos that need Shorts</h2><span class="muted small">Target: ${d.needShorts.target} per video · <a href="#/settings">change</a></span></div>
+      <div class="card-head"><h2>${icon('scissors')}Videos that need Shorts</h2><span class="muted small">Target: ${d.needShorts.target} per video · <a href="/settings">change</a></span></div>
       <ul class="sched-list">
         ${d.needShorts.videos.slice(0, 6).map((v) => `<li><a href="${videoHref(v)}">
           <span class="un-title">${esc(v.title)}</span>
@@ -151,7 +176,7 @@ async function renderDashboard() {
     </section>` : ''}
 
     ${waiting.length ? `<section class="card">
-      <div class="card-head"><h2>${icon('chart')}Published, no numbers logged</h2><a href="#/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
+      <div class="card-head"><h2>${icon('chart')}Published, no numbers logged</h2><a href="/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
       <ul class="sched-list">
         ${waiting.slice(0, 6).map((v) => `<li><a href="${videoHref(v)}">
           <span class="pub-date ${v.publish_date ? '' : 'muted'}">${v.publish_date ? fmtDate(v.publish_date) : 'no date'}</span>
@@ -177,7 +202,7 @@ async function renderDashboard() {
       <h2>${icon('activity')}Pipeline</h2>
       <div class="pipeline">
         ${STATUSES.map((s) => `
-          <a class="stage ${STATUS_CLASS[s]}" href="#/videos?status=${encodeURIComponent(s)}">
+          <a class="stage ${STATUS_CLASS[s]}" href="/videos?status=${encodeURIComponent(s)}">
             <strong>${d.byStatus[s] || 0}</strong><span>${esc(s)}</span>
           </a>`).join('')}
       </div>
@@ -188,12 +213,12 @@ async function renderDashboard() {
         <h2>${icon('tag')}Videos by tag</h2>
         ${d.byTag.length ? `<ul class="bars">
           ${d.byTag.map((t) => `
-            <li><a href="#/videos?tag=${t.id}">
+            <li><a href="/videos?tag=${t.id}">
               <span class="bar-label">${tagChip(t)}</span>
               <span class="bar"><i style="width:${(t.count / maxTag) * 100}%;background:${esc(t.color)}"></i></span>
               <span class="bar-n">${t.count}</span></a></li>`).join('')}
           ${d.untagged ? `<li class="muted"><span class="bar-label">Untagged</span><span class="bar"></span><span class="bar-n">${d.untagged}</span></li>` : ''}
-        </ul>` : `<p class="muted">No tags yet — <a href="#/settings">create some in Settings</a>.</p>`}
+        </ul>` : `<p class="muted">No tags yet — <a href="/settings">create some in Settings</a>.</p>`}
       </section>
 
       <section class="card">
@@ -202,16 +227,16 @@ async function renderDashboard() {
           ${groupStyles(d.byStyle).filter((grp) => grp.items.length).map((grp) => `
             <li class="bars-group">${grp.label}</li>
             ${grp.items.map((s) => `
-            <li><a href="#/videos?style=${s.id}">
+            <li><a href="/videos?style=${s.id}">
               <span class="bar-label">${esc(s.name)}</span>
               <span class="bar"><i style="width:${(s.count / maxStyle) * 100}%"></i></span>
               <span class="bar-n">${s.count}</span></a></li>`).join('')}`).join('')}
-        </ul>` : `<p class="muted">No styles yet — <a href="#/settings">add one in Settings</a>.</p>`}
+        </ul>` : `<p class="muted">No styles yet — <a href="/settings">add one in Settings</a>.</p>`}
       </section>
     </div>
 
     <section class="card">
-      <div class="card-head"><h2>${icon('clock')}Recently updated</h2><a href="#/videos">All videos ${icon('arrowRight')}</a></div>
+      <div class="card-head"><h2>${icon('clock')}Recently updated</h2><a href="/videos">All videos ${icon('arrowRight')}</a></div>
       ${d.recent.length ? videoTable(d.recent, { compact: true })
         : `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>No videos yet.</p><button class="btn primary" data-new-video>${icon('plus')}Create your first video</button></div>`}
     </section>`;
@@ -236,7 +261,7 @@ function scheduleCard(sc) {
       <span class="pub-date ${v.overdue ? 'late' : ''}">${fmtDate(v.publish_date)}</span>
       <span class="un-title">${esc(v.title)}</span>${shortBadge(v)}${statusPill(v.status)}</a></li>`;
   return `<section class="card">
-    <div class="card-head"><h2>${icon('calendar')}Next 14 days</h2><a href="#/calendar">Open calendar ${icon('arrowRight')}</a></div>
+    <div class="card-head"><h2>${icon('calendar')}Next 14 days</h2><a href="/calendar">Open calendar ${icon('arrowRight')}</a></div>
     <div class="sched-grid">
       <div class="meters">
         ${meter('Videos', planned.long, target.long)}
@@ -306,6 +331,8 @@ function prepCell(v) {
 
 function folderCell(v) {
   if (!v.resources_path) return '<span class="muted">—</span>';
+  // Hosted, the folder is on the creator's computer, not the server's: show the note only.
+  if (HOSTED_UI) return `<span class="folder-note" title="${esc(v.resources_path)}">${icon('folder')}<span>${esc(v.resources_path)}</span></span>`;
   return `<button class="folder ${v.folder_exists ? '' : 'missing'}" data-open-folder="${v.id}"
             title="${esc(v.resources_path)}
 ${v.folder_exists ? 'Open in Finder' : 'Folder not found on this computer'}">
@@ -313,13 +340,13 @@ ${v.folder_exists ? 'Open in Finder' : 'Folder not found on this computer'}">
     <span>${esc(v.resources_path)}</span></button>`;
 }
 
-function filtersFromHash() {
-  const q = location.hash.split('?')[1] || '';
+function filtersFromAddress() {
+  const q = location.search.slice(1);
   return Object.fromEntries(new URLSearchParams(q));
 }
 
 async function renderVideos() {
-  const f = filtersFromHash();
+  const f = filtersFromAddress();
   view.innerHTML = `
     <header class="page-head">
       <div><h1>Videos</h1><p class="sub">Every video project, its files, tags and styles.</p></div>
@@ -345,7 +372,7 @@ async function renderVideos() {
   let t;
   const apply = () => {
     const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
-    history.replaceState(null, '', `#/videos${params.size ? '?' + params : ''}`);
+    history.replaceState(null, '', `/videos${params.size ? '?' + params : ''}`);
     loadVideoList(params);
   };
   form.addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(apply, e.target.type === 'search' ? 200 : 0); });
@@ -355,7 +382,7 @@ async function renderVideos() {
     if (!e.target.closest('[data-clear-results]')) return;
     const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
     params.delete('results');
-    history.replaceState(null, '', `#/videos${params.size ? '?' + params : ''}`);
+    history.replaceState(null, '', `/videos${params.size ? '?' + params : ''}`);
     e.target.closest('[data-clear-results]').remove();
     loadVideoList(params);
   });
@@ -385,7 +412,7 @@ async function renderVideoDetail(id) {
   }
   const styles = v.styles.map((s) => STYLES.find((x) => x.id === s.id)).filter(Boolean);
   view.innerHTML = `
-    <a class="back" href="#/videos">${icon('chevronLeft')}Videos</a>
+    <a class="back" href="/videos">${icon('chevronLeft')}Videos</a>
     <header class="page-head">
       <div>
         <h1>${esc(v.title)}</h1>
@@ -438,7 +465,7 @@ async function renderVideoDetail(id) {
       ${v.resources_path ? `
         <div class="resource-row">
           <code>${esc(v.resources_path)}</code>
-          ${v.folder_exists
+          ${HOSTED_UI ? '' : v.folder_exists
             ? `<button class="btn primary sm" data-open-folder="${v.id}">${icon('folder')}Open folder</button>`
             : `<span class="warn">Folder not found on this computer</span>`}
         </div>` : '<p class="muted">No resources folder set.</p>'}
@@ -482,7 +509,7 @@ function shortsCard(v) {
       </a></li>`).join('')}</ul>`
       : v.skip_shorts ? '' : `<p class="muted">${SETTINGS.shorts_tag_id
           ? 'No Shorts linked yet. Cut a few from this video to send viewers here.'
-          : 'Pick which tag marks a Short in <a href="#/settings">Settings → Posting goal</a> to link Shorts.'}</p>`}
+          : 'Pick which tag marks a Short in <a href="/settings">Settings → Posting goal</a> to link Shorts.'}</p>`}
   </section>`;
 }
 
@@ -519,7 +546,7 @@ function resultsCard(v) {
       </div>
     </div>
     <p class="muted small-note yt-pull-state" aria-live="polite"></p>
-    <p class="muted small-note">The numbers you read off YouTube at each checkpoint; they feed <a href="#/analytics">Analytics</a>. Three videos logged is a trend, one is an anecdote.</p>
+    <p class="muted small-note">The numbers you read off YouTube at each checkpoint; they feed <a href="/analytics">Analytics</a>. Three videos logged is a trend, one is an anecdote.</p>
     <div class="snap-list">${periods.map((p) => snapBlock(p, found.get(p), v.strategy?.measure || '')).join('')}</div>
     <form class="snap-add">
       <input name="period" placeholder="Add another checkpoint, e.g. 7d or 1 year…" autocomplete="off" maxlength="20" aria-label="Label for a new checkpoint" />
@@ -570,7 +597,7 @@ function flushSaves() {
   pendingSaves.clear();
   for (const e of waiting) { clearTimeout(e.timer); e.run(e.body); }
 }
-window.addEventListener('hashchange', flushSaves);
+window.addEventListener('routechange', flushSaves);
 
 async function saveSnapshot(videoId, form, body) {
   const state = form.querySelector('.snap-saved');
@@ -814,7 +841,7 @@ function checklistCard(v) {
         </form>
       </div>`;
     }).join('')}
-    <p class="muted small-note cl-foot">Items come from the checklists and strategies in <a href="#/settings">Settings</a>; anything you add here is for this video only.</p>
+    <p class="muted small-note cl-foot">Items come from the checklists and strategies in <a href="/settings">Settings</a>; anything you add here is for this video only.</p>
   </section>`;
 }
 
@@ -911,7 +938,7 @@ function publishBadge(v) {
 }
 
 async function renderCalendar() {
-  const f = filtersFromHash();
+  const f = filtersFromAddress();
   const now = new Date();
   const [y, m] = (f.m || `${now.getFullYear()}-${now.getMonth() + 1}`).split('-').map(Number);
   const first = new Date(y, m - 1, 1, 12);
@@ -959,15 +986,15 @@ async function renderCalendar() {
     <header class="page-head">
       <div><h1>Calendar</h1><p class="sub">Plan publish dates. Drag a video onto a day to schedule it, or back to the list to clear its date.</p></div>
       <div class="head-actions cal-nav">
-        <a class="btn ghost" href="#/calendar?m=${monthParam(prev)}" aria-label="Previous month">${icon('chevronLeft')}</a>
-        <a class="btn ghost" href="#/calendar">Today</a>
-        <a class="btn ghost" href="#/calendar?m=${monthParam(next)}" aria-label="Next month">${icon('chevronRight')}</a>
+        <a class="btn ghost" href="/calendar?m=${monthParam(prev)}" aria-label="Previous month">${icon('chevronLeft')}</a>
+        <a class="btn ghost" href="/calendar">Today</a>
+        <a class="btn ghost" href="/calendar?m=${monthParam(next)}" aria-label="Next month">${icon('chevronRight')}</a>
       </div>
     </header>
     <div class="cal-layout">
       <section class="card flush cal-card">
         <div class="cal-month">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-          <span class="muted small">Goal: ${goal.goal_long_per_week} video${goal.goal_long_per_week === 1 ? '' : 's'} + ${goal.goal_shorts_per_week} Short${goal.goal_shorts_per_week === 1 ? '' : 's'} a week · <a href="#/settings">change</a></span></div>
+          <span class="muted small">Goal: ${goal.goal_long_per_week} video${goal.goal_long_per_week === 1 ? '' : 's'} + ${goal.goal_shorts_per_week} Short${goal.goal_shorts_per_week === 1 ? '' : 's'} a week · <a href="/settings">change</a></span></div>
         <div class="cal-head">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => `<div>${n}</div>`).join('')}<div>Week</div></div>
         ${rows}
       </section>
@@ -1058,7 +1085,7 @@ const thinFooter = (groups) => {
 };
 
 async function renderAnalytics() {
-  const f = filtersFromHash();
+  const f = filtersFromAddress();
   const period = f.period || 'best';
   const days = AN_DAYS.includes(f.days) ? f.days : '0';
   const kind = AN_KINDS.includes(f.kind) ? f.kind : 'long';
@@ -1067,7 +1094,7 @@ async function renderAnalytics() {
   view.innerHTML = `
     <header class="page-head">
       <div><h1>Analytics</h1><p class="sub">What the numbers you logged say about the channel. Shorts and videos are never ranked together.</p></div>
-      <a class="btn ghost" href="#/videos?results=open">${icon('chart')}Videos waiting for numbers</a>
+      <a class="btn ghost" href="/videos?results=open">${icon('chart')}Videos waiting for numbers</a>
     </header>
     <form class="filters" id="an-filters">
       <select name="period" aria-label="Checkpoint">
@@ -1086,7 +1113,7 @@ async function renderAnalytics() {
   const form = $('#an-filters');
   form.addEventListener('change', () => {
     const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
-    location.hash = `#/analytics?${params}`;
+    navigate(`/analytics?${params}`);
   });
 }
 
@@ -1134,7 +1161,7 @@ function rankRow(g, max, channel, filter, lead) {
   const cell = (v, dp, base = null, suffix = '') => `<td class="num">${thinWrap(g.n, num(v, dp) + suffix)}${deltaChip(v, base, dp)}</td>`;
   const width = max && views ? Math.max(4, Math.round((views / max) * 100)) : 0;
   return `<tr${lead ? ' class="lead"' : ''}>
-    <td class="an-name">${g.color ? `<i class="an-dot" style="background:${esc(g.color)}"></i>` : ''}<a class="title-link" href="#/videos?${filter}=${esc(String(g.id))}">${esc(g.name)}</a>
+    <td class="an-name">${g.color ? `<i class="an-dot" style="background:${esc(g.color)}"></i>` : ''}<a class="title-link" href="/videos?${filter}=${esc(String(g.id))}">${esc(g.name)}</a>
       ${g.format ? `<span class="n-chip">${g.format === 'short' ? 'Short' : 'Video'}</span> ` : ''}
       ${g.goal ? `<div class="muted small">${esc(g.goal)}</div>` : ''}</td>
     <td class="num"><span class="n-chip${g.n < MIN_SAMPLE ? ' thin' : ''}">${g.n}</span></td>
@@ -1162,7 +1189,7 @@ function titleCard(title, ic, list) {
 function missingCard(missing) {
   if (!missing.length) return '';
   return `<section class="card an-card">
-    <div class="card-head"><h2>${icon('alert')}Waiting for numbers</h2><a href="#/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
+    <div class="card-head"><h2>${icon('alert')}Waiting for numbers</h2><a href="/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
     <p class="muted small-note">Published with nothing logged yet. Open one and fill its Results card — Analytics has nothing to rank until you do.</p>
     <ul class="sched-list">
       ${missing.slice(0, 8).map((m) => `<li><a href="${videoHref(m)}">
@@ -1181,7 +1208,7 @@ function analyticsEmpty(a, kind, days, period) {
       ${icon('chart', 'empty-ic')}
       <p>Nothing logged for ${esc(scope)}, so there is nothing to rank.</p>
       <p class="muted small">Numbers go on a video's own page: open it and fill the <strong>Results</strong> card — once at 48 hours, once at 30 days.</p>
-      <a class="btn primary" href="#/videos?results=open">${icon('chart')}Log numbers</a>
+      <a class="btn primary" href="/videos?results=open">${icon('chart')}Log numbers</a>
     </div>
   </section>${missingCard(a.missing)}`;
 }
@@ -1197,6 +1224,8 @@ async function renderSettings() {
     <header class="page-head">
       <div><h1>Settings</h1><p class="sub">Manage your posting goal, tags, checklists and styles.</p></div>
     </header>
+
+    ${HOSTED_UI ? accountCard() : ''}
 
     <section class="card">
       <h2>${icon('target')}Posting goal</h2>
@@ -1217,7 +1246,7 @@ async function renderSettings() {
 
     ${youtubeCard(yt)}
 
-    ${aiProvidersCard(AI_PROVIDERS, aiSettings)}
+    ${HOSTED_UI ? hostedAiCard(AI_PROVIDERS) : aiProvidersCard(AI_PROVIDERS, aiSettings)}
 
     <section class="card">
       <h2>${icon('tag')}Tags</h2>
@@ -1339,7 +1368,7 @@ function styleCard(s, { manage }) {
         <button class="btn ghost sm" data-preview-style="${s.id}">${icon('eye')}Preview</button>
         ${manage ? `
           <button class="btn ghost sm" data-edit-style="${s.id}">${icon('edit')}Edit</button>
-          <button class="btn ghost sm" data-reveal-style="${s.id}" title="Show the JSON file in Finder">${icon('file')}Show file</button>
+          ${HOSTED_UI ? '' : `<button class="btn ghost sm" data-reveal-style="${s.id}" title="Show the JSON file in Finder">${icon('file')}Show file</button>`}
           <button class="btn ghost sm danger" data-delete-style="${s.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>` : ''}
       </div>
     </div>
@@ -1456,7 +1485,7 @@ videoForm.addEventListener('submit', async (e) => {
       : await api('/videos', { method: 'POST', body });
     videoDialog.close();
     toast(editingVideoId ? 'Video saved' : 'Video created');
-    if (!editingVideoId) location.hash = `${videoHref(saved)}`;
+    if (!editingVideoId) navigate(videoHref(saved));
     else router();
   } catch (err) {
     $('#video-form-error').textContent = err.message;
@@ -1722,7 +1751,7 @@ document.addEventListener('click', async (e) => {
       if (!confirm('Delete this video project? Its resources folder on disk is not touched.')) return;
       await api(`/videos/${d.deleteVideo}`, { method: 'DELETE' });
       toast('Video deleted');
-      if (location.hash.startsWith('#/videos/')) location.hash = '#/videos'; else router();
+      if (location.pathname.startsWith('/videos/')) navigate('/videos'); else router();
     }
     else if (d.openFolder) { await api(`/videos/${d.openFolder}/open`, { method: 'POST' }); toast('Opened in Finder'); }
     else if ('newStyle' in d) openStyleDialog(null, d.newStyle || 'video');
@@ -1806,9 +1835,9 @@ function dueCard(items, { title = 'Due now', more = true } = {}) {
   if (!items.length) return '';
   return `<section class="card due-card">
     <div class="card-head"><h2>${icon('bell')}${esc(title)} <span class="count">${items.length}</span></h2>
-      ${more ? `<a href="#/growth">Growth ${icon('arrowRight')}</a>` : ''}</div>
+      ${more ? `<a href="/growth">Growth ${icon('arrowRight')}</a>` : ''}</div>
     <ul class="due-list">${items.slice(0, more ? 8 : 100).map((i) => dueRow(i)).join('')}</ul>
-    ${more && items.length > 8 ? `<p class="muted small">+${items.length - 8} more on the <a href="#/growth">Growth</a> page</p>` : ''}
+    ${more && items.length > 8 ? `<p class="muted small">+${items.length - 8} more on the <a href="/growth">Growth</a> page</p>` : ''}
   </section>`;
 }
 
@@ -1874,7 +1903,7 @@ async function renderGrowth() {
     ${later.length ? `<section class="card"><div class="card-head"><h2>${icon('calendar')}Next 14 days <span class="count">${later.length}</span></h2></div>
       <ul class="due-list">${later.map((i) => dueRow(i)).join('')}</ul></section>` : ''}
     <section class="card">
-      <div class="card-head"><h2>${icon('trending')}How each video is doing</h2><a href="#/analytics">Analytics ${icon('arrowRight')}</a></div>
+      <div class="card-head"><h2>${icon('trending')}How each video is doing</h2><a href="/analytics">Analytics ${icon('arrowRight')}</a></div>
       <p class="muted small-note">From the numbers in each video's Results. Impressions, CTR and % viewed come from YouTube Studio; with them the advice can tell a thumbnail problem from a hook or reach problem. Comparisons with your usual views start once three videos of a kind are logged.</p>
       ${g.videos.length ? `
         ${kinds(false).length ? `<h3 class="perf-group">Videos</h3><div class="perf-grid">${kinds(false).map((p) => perfCard(p, g.bench)).join('')}</div>` : ''}
@@ -1893,7 +1922,7 @@ function promoCard(v) {
   return `<section class="card promo-card">
     <div class="card-head">
       <h2>${icon('megaphone')}Promotion ${p.total ? `<span class="count">${p.done}/${p.total}</span>` : ''}</h2>
-      <a class="muted small" href="#/settings">Platforms</a>
+      <a class="muted small" href="/settings">Platforms</a>
     </div>
     ${waiting && !tasks.length ? `<p class="muted">The posting plan appears once this video is past Idea and has a publish date. Each post is dated from the publish day, and you get a reminder when it is due.</p>` : ''}
     ${tasks.length ? `<ul class="promo-list">${tasks.map((t) => `
@@ -1953,13 +1982,14 @@ function promoSettingsCard(s) {
           <label class="inline-check"><input type="checkbox" name="platforms" value="${esc(k)}" ${s.platforms.includes(k) ? 'checked' : ''} /> ${esc(n)}</label>`).join('')}</div>
       </fieldset>
       <div class="goal-form">
-        <label class="inline-check"><input type="checkbox" name="notify_enabled" ${s.notify_enabled ? 'checked' : ''} /> Show Mac notifications</label>
-        <label>From <select name="notify_hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === s.notify_hour ? 'selected' : ''}>${pad(h)}:00</option>`).join('')}</select></label>
+        ${HOSTED_UI ? '' : `<label class="inline-check"><input type="checkbox" name="notify_enabled" ${s.notify_enabled ? 'checked' : ''} /> Show Mac notifications</label>
+        <label>From <select name="notify_hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === s.notify_hour ? 'selected' : ''}>${pad(h)}:00</option>`).join('')}</select></label>`}
         <button class="btn primary">Save</button>
-        <button type="button" class="btn ghost" data-test-notify>Send a test</button>
+        ${HOSTED_UI ? '' : '<button type="button" class="btn ghost" data-test-notify>Send a test</button>'}
       </div>
     </form>
-    <p class="muted small-note goal-note">Each video past Idea with a publish date gets a posting plan dated from its publish day. While Cutlist is running it checks every five minutes and, from the hour above, shows one notification a day for anything due: posts, Shorts to cut, videos to publish and numbers to log. Switching a platform off removes its posts that are not done yet.</p>
+    <p class="muted small-note goal-note">${HOSTED_UI ? 'Each video past Idea with a publish date gets a posting plan dated from its publish day. Everything due shows on the Growth page. Switching a platform off removes its posts that are not done yet.' : ''}</p>
+    <p class="muted small-note goal-note" ${HOSTED_UI ? 'hidden' : ''}>Each video past Idea with a publish date gets a posting plan dated from its publish day. While Cutlist is running it checks every five minutes and, from the hour above, shows one notification a day for anything due: posts, Shorts to cut, videos to publish and numbers to log. Switching a platform off removes its posts that are not done yet.</p>
   </section>`;
 }
 
@@ -2008,6 +2038,106 @@ document.addEventListener('click', async (e) => {
 
 let AI_PROVIDERS = [];
 
+// ---------- account (hosted) ----------
+
+function accountCard() {
+  const u = ME.user;
+  return `<section class="card account-card">
+    <h2>${icon('settings')}Account</h2>
+    <div class="account-rows">
+      <div><span class="muted small">Signed in as</span><strong>${esc(u.name || u.email)}</strong> <span class="muted">${esc(u.email)}</span>
+        ${u.verified ? '<span class="goal-chip ok-chip">' + icon('check') + 'Confirmed</span>' : '<span class="goal-chip warn-chip">Not confirmed</span> <button class="link" data-resend-verify>Send the link again</button>'}</div>
+      <div><span class="muted small">Workspace</span>
+        <form id="ws-rename" class="inline-form"><input name="name" value="${esc(ME.workspace?.name || '')}" maxlength="80" aria-label="Workspace name" ${ME.workspace?.role === 'owner' ? '' : 'disabled'} />
+        ${ME.workspace?.role === 'owner' ? '<button class="btn ghost sm">Rename</button>' : ''}</form></div>
+    </div>
+    <details class="account-more"><summary>${u.has_password ? 'Change password' : 'Add a password'}</summary>
+      <form id="pw-form" class="goal-form">
+        ${u.has_password ? '<label>Current password <input name="current" type="password" autocomplete="current-password" required /></label>' : ''}
+        <label>New password <input name="password" type="password" autocomplete="new-password" minlength="10" required /></label>
+        <button class="btn primary sm">Save password</button>
+      </form>
+      <p class="muted small">At least 10 characters. Other devices are signed out.</p>
+    </details>
+    <details class="account-more danger-zone"><summary>Delete account</summary>
+      <p class="small">This deletes your account and every workspace only you own: videos, styles, uploads, numbers and chats. It can't be undone.</p>
+      <form id="delete-account-form" class="goal-form">
+        ${u.has_password ? '<label>Password <input name="password" type="password" autocomplete="current-password" required /></label>' : ''}
+        <label>Type DELETE <input name="confirm" autocomplete="off" required pattern="DELETE" /></label>
+        <button class="btn danger sm">Delete my account</button>
+      </form>
+    </details>
+  </section>`;
+}
+
+function bindAccountCard() {
+  $('[data-resend-verify]')?.addEventListener('click', async () => {
+    try { await api('/auth/resend-verification', { method: 'POST', body: {} }); toast(`Sent to ${ME.user.email}`); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  $('#ws-rename')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { ME = await api('/auth/workspace', { method: 'PUT', body: { name: e.target.name.value } }); renderAccountFoot(); toast('Workspace renamed'); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  $('#pw-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try { await api('/auth/password', { method: 'POST', body: Object.fromEntries(fd) }); e.target.reset(); toast('Password saved'); ME = await api('/auth/me'); router(); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  $('#delete-account-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!confirm('Delete your account and all its data? This cannot be undone.')) return;
+    try { await api('/auth/delete-account', { method: 'POST', body: { password: e.target.password?.value } }); location.href = '/login.html#deleted'; }
+    catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+function hostedAiCard(list) {
+  const p = list[0];
+  return `<section class="card">
+    <h2>${icon('sparkles')}Assistant</h2>
+    ${p ? `<p>Runs on <strong>${esc(p.name)}</strong>${p.vision ? ', which can look at images and video frames' : ''}.</p>
+      <p class="muted small-note">You've used ${ME.ai.used} of ${ME.ai.daily} messages today. The count resets at midnight UTC. The assistant can read files you attach in a chat; it can add and edit videos, briefs, styles, posts and numbers, but it can't delete anything.</p>`
+    : '<p class="muted">The assistant is not set up on this server yet.</p>'}
+  </section>`;
+}
+
+// The sidebar's foot: who is signed in, the workspace, and signing out.
+function renderAccountFoot() {
+  const foot = $('.sidebar-foot');
+  if (!HOSTED_UI) return;
+  foot.classList.add('account-foot');
+  const others = ME.workspaces.filter((w) => w.id !== ME.workspace?.id);
+  foot.innerHTML = `
+    <span class="acct-ws" title="Workspace">${esc(ME.workspace?.name || 'No workspace')}</span>
+    ${others.length ? `<select class="acct-switch" aria-label="Switch workspace"><option value="">Switch to…</option>${others.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>` : ''}
+    <span class="acct-user" title="${esc(ME.user.email)}">${esc(ME.user.email)}</span>
+    <button class="link acct-out" data-sign-out>Sign out</button>`;
+  foot.querySelector('[data-sign-out]').addEventListener('click', async () => {
+    await api('/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+    location.href = '/login.html';
+  });
+  foot.querySelector('.acct-switch')?.addEventListener('change', async (e) => {
+    if (!e.target.value) return;
+    await api('/auth/workspace', { method: 'POST', body: { id: Number(e.target.value) } });
+    location.href = '/dashboard';
+  });
+}
+
+// A reminder to confirm the email address, until it is confirmed.
+function renderVerifyBanner() {
+  if (!HOSTED_UI || ME.user.verified || $('#verify-banner')) return;
+  document.body.insertAdjacentHTML('afterbegin', `<div id="verify-banner" role="status">
+    Confirm your email: we sent a link to <strong>${esc(ME.user.email)}</strong>.
+    <button class="link" data-resend-verify-top>Send it again</button></div>`);
+  $('[data-resend-verify-top]').addEventListener('click', async (e) => {
+    try { await api('/auth/resend-verification', { method: 'POST', body: {} }); e.target.textContent = 'Sent'; e.target.disabled = true; }
+    catch (err) { toast(err.message, 'err'); }
+  });
+}
+
 // ---------- YouTube ----------
 
 function youtubeCard(yt) {
@@ -2025,7 +2155,7 @@ function youtubeCard(yt) {
     <p class="muted small-note">Pulls each published video's 48-hour and 30-day numbers from YouTube Analytics: views, likes, comments, average view duration, % viewed and subscribers gained. It checks once a day, and fills a checkpoint about two days after it ends, when YouTube's numbers are complete. Impressions and CTR aren't in that API, so type those from Studio. Read-only: Cutlist never changes anything on YouTube.</p>
     ${yt.connected ? `
       <div class="yt-status">
-        <span>${yt.linked} video${yt.linked === 1 ? '' : 's'} linked${yt.unlinked_published ? ` · <span class="warn">${yt.unlinked_published} published without a link</span> <a href="#/videos?status=Published">add them</a>` : ''}</span>
+        <span>${yt.linked} video${yt.linked === 1 ? '' : 's'} linked${yt.unlinked_published ? ` · <span class="warn">${yt.unlinked_published} published without a link</span> <a href="/videos?status=Published">add them</a>` : ''}</span>
         <span class="muted">${yt.last_sync_at ? `Last checked ${timeAgo(yt.last_sync_at)}` : 'Not checked yet'}</span>
       </div>
       ${yt.last_error ? `<p class="warn small">${esc(yt.last_error)}</p>` : ''}
@@ -2034,6 +2164,11 @@ function youtubeCard(yt) {
         <button class="btn ghost sm" data-yt-connect>Sign in again</button>
         <button class="btn ghost sm danger" data-yt-disconnect>Disconnect</button>
       </div>`
+    : yt.hosted ? (yt.has_client
+      ? `<div class="row-actions"><button class="btn primary sm" data-yt-connect>${icon('youtube')}Connect YouTube</button>
+          <span class="muted small">Sign in with the Google account that owns your channel. Read-only.</span></div>
+          ${yt.last_error ? `<p class="warn small">${esc(yt.last_error)}</p>` : ''}`
+      : '<p class="muted">YouTube is not set up on this server yet.</p>')
     : `
       ${yt.has_client ? '' : steps}
       <form class="yt-client-form" id="yt-client-form">
@@ -2059,7 +2194,7 @@ function bindYouTubeCard() {
   });
   view.querySelectorAll('[data-yt-connect]').forEach((b) => b.addEventListener('click', async () => {
     try {
-      const { url } = await api('/youtube/connect', { method: 'POST', body: { back: location.hash || '#/settings' } });
+      const { url } = await api('/youtube/connect', { method: 'POST', body: { back: location.pathname + location.search } });
       location.href = url;
     } catch (err) { toast(err.message, 'err'); }
   }));
@@ -2087,7 +2222,7 @@ function aiProvidersCard(list, aiSettings) {
       <h2>${icon('sparkles')}AI providers</h2>
       <button class="btn primary sm" data-new-provider>${icon('plus')}Add provider</button>
     </div>
-    <p class="muted small-note">Any server that speaks the OpenAI chat API: a model on your DGX Spark through Ollama (<code>http://spark:11434/v1</code>), vLLM or Open WebUI (<code>https://…/api</code>), LM Studio, or a hosted service like OpenRouter. The model needs tool calling for the <a href="#/assistant">Assistant</a> to change things, and image input to read a reference video. Keys stay in Cutlist's database on this Mac.</p>
+    <p class="muted small-note">Any server that speaks the OpenAI chat API: a model on your DGX Spark through Ollama (<code>http://spark:11434/v1</code>), vLLM or Open WebUI (<code>https://…/api</code>), LM Studio, or a hosted service like OpenRouter. The model needs tool calling for the <a href="/assistant">Assistant</a> to change things, and image input to read a reference video. Keys stay in Cutlist's database on this Mac.</p>
     ${list.length ? `<ul class="template-list">${list.map((p) => `
       <li>
         <div class="tpl-main">
@@ -2185,6 +2320,7 @@ $('#provider-test-btn').addEventListener('click', async () => {
 
 function bindAiSettings() {
   bindYouTubeCard();
+  if (HOSTED_UI) bindAccountCard();
   $('#ai-root-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try { await api('/ai/settings', { method: 'PUT', body: { files_root: e.target.files_root.value } }); toast('Folder saved'); }
@@ -2263,19 +2399,19 @@ async function renderAssistant(chatId) {
   if (!providers.length) {
     view.innerHTML = `<header class="page-head"><div><h1>Assistant</h1><p class="sub">Ask in plain words; it works in Cutlist for you.</p></div></header>
       <section class="card"><div class="empty">${icon('sparkles', 'empty-ic')}<p>Add an AI provider first: a model on your DGX Spark or any OpenAI-compatible service.</p>
-      <a class="btn primary" href="#/settings">${icon('settings')}Open Settings</a></div></section>`;
+      <a class="btn primary" href="/settings">${icon('settings')}Open Settings</a></div></section>`;
     return;
   }
   const chat = chatId ? await api(`/ai/chats/${chatId}`).catch(() => null) : null;
   view.innerHTML = `
     <header class="page-head">
       <div><h1>Assistant</h1><p class="sub">Ask in plain words: it adds videos, writes briefs, builds styles from a reference video, and more. It never deletes.</p></div>
-      <a class="btn ghost" href="#/assistant">${icon('plus')}New chat</a>
+      <a class="btn ghost" href="/assistant">${icon('plus')}New chat</a>
     </header>
     <div class="assist">
       <aside class="assist-chats card">
         <h3>Chats</h3>
-        ${chats.length ? `<ul>${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="#/assistant/${c.id}">
+        ${chats.length ? `<ul>${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="/assistant/${c.id}">
           <span class="un-title">${esc(c.title)}</span><span class="muted small">${esc(timeAgo(c.updated_at))}${c.provider ? ` · ${esc(c.provider)}` : ''}</span></a></li>`).join('')}</ul>`
           : '<p class="muted small">No chats yet.</p>'}
       </aside>
@@ -2329,7 +2465,7 @@ async function uploadAttachment(file) {
 function pollChat(id) {
   clearTimeout(chatPoll);
   chatPoll = setTimeout(async () => {
-    if (location.hash.split('?')[0] !== `#/assistant/${id}`) return;
+    if (location.pathname !== `/assistant/${id}`) return;
     try {
       const chat = await api(`/ai/chats/${id}`);
       const log = $('#chat-log');
@@ -2355,7 +2491,7 @@ function bindAssistant(chat) {
       const c = chat || await api('/ai/chats', { method: 'POST', body: { provider_id } });
       await api(`/ai/chats/${c.id}/messages`, { method: 'POST', body: { text, provider_id, attachments: pendingAttachments.map((a) => a.path) } });
       pendingAttachments = [];
-      if (location.hash === `#/assistant/${c.id}`) renderAssistant(c.id); else location.hash = `#/assistant/${c.id}`;
+      if (location.pathname === `/assistant/${c.id}`) renderAssistant(c.id); else navigate(`/assistant/${c.id}`);
     } catch (err) { toast(err.message, 'err'); }
   });
 }
@@ -2394,7 +2530,7 @@ function pageSnapshot() {
     fields.push(`${where ? `[${where}] ` : ''}${label.replace(/\s+/g, ' ').trim()}: ${String(value).trim()}`);
   });
   const text = view.innerText.replace(/\n{3,}/g, '\n\n').trim();
-  return { url: location.hash.split('?')[0] || '#/dashboard', title, text: (fields.length ? `${text}\n\nField values:\n${fields.join('\n')}` : text).slice(0, 20000) };
+  return { url: location.pathname === '/' ? '/dashboard' : location.pathname, title, text: (fields.length ? `${text}\n\nField values:\n${fields.join('\n')}` : text).slice(0, 20000) };
 }
 
 document.body.insertAdjacentHTML('beforeend', `
@@ -2405,7 +2541,7 @@ document.body.insertAdjacentHTML('beforeend', `
       <span class="ai-seeing muted small" id="ai-seeing"></span>
       <span class="grow"></span>
       <button type="button" class="icon-action" data-bubble-new title="New chat" aria-label="New chat">${icon('plus')}</button>
-      <a class="icon-action" id="ai-open-full" href="#/assistant" title="Open on the Assistant page" aria-label="Open full page">${icon('arrowRight')}</a>
+      <a class="icon-action" id="ai-open-full" href="/assistant" title="Open on the Assistant page" aria-label="Open full page">${icon('arrowRight')}</a>
       <button type="button" class="icon-action" data-bubble-close title="Close" aria-label="Close">${icon('x')}</button>
     </header>
     <div class="chat-log" id="ai-panel-log"></div>
@@ -2426,12 +2562,12 @@ const panel = $('#ai-panel');
 const panelForm = $('#ai-panel-form');
 
 function syncFab() {
-  const onAssistant = location.hash.startsWith('#/assistant');
+  const onAssistant = location.pathname.startsWith('/assistant');
   fab.hidden = onAssistant;
   if (onAssistant) panel.hidden = true;
   $('#ai-seeing').textContent = panel.hidden ? '' : `· sees “${pageSnapshot().title}”`;
 }
-window.addEventListener('hashchange', () => setTimeout(syncFab, 300));
+window.addEventListener('routechange', () => setTimeout(syncFab, 300));
 
 function renderBubbleAtts() {
   $('#ai-panel-atts').innerHTML = bubbleAtts.map((a, i) => `<span class="chip att-chip">${a.uploading ? icon('loader', 'spin') : icon('file')}${esc(a.name)}
@@ -2451,7 +2587,7 @@ function renderBubble() {
   fab.classList.toggle('busy', running);
   const p = AI_PROVIDERS.find((x) => x.id === bubbleChat?.provider_id) || AI_PROVIDERS.find((x) => x.is_default) || AI_PROVIDERS[0];
   $('#ai-panel-provider').textContent = p ? `${p.name} · ${p.model}` : '';
-  $('#ai-open-full').href = bubbleChat ? `#/assistant/${bubbleChat.id}` : '#/assistant';
+  $('#ai-open-full').href = bubbleChat ? `/assistant/${bubbleChat.id}` : '/assistant';
 }
 
 async function openBubble() {
@@ -2460,7 +2596,7 @@ async function openBubble() {
   const providers = await api('/ai/providers').catch(() => []);
   AI_PROVIDERS = providers;
   if (!providers.length) {
-    $('#ai-panel-log').innerHTML = `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>Add an AI provider in Settings first.</p><a class="btn primary sm" href="#/settings">Open Settings</a></div>`;
+    $('#ai-panel-log').innerHTML = `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>Add an AI provider in Settings first.</p><a class="btn primary sm" href="/settings">Open Settings</a></div>`;
     $('#ai-panel-provider').textContent = '';
     return;
   }
@@ -2541,5 +2677,18 @@ panel.addEventListener('click', async (e) => {
 });
 syncFab();
 
+// Links inside the app change the page without reloading it.
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest('a[href]');
+  if (!a || a.target || a.hasAttribute('download')) return;
+  const url = new URL(a.getAttribute('href'), location.href);
+  if (url.origin !== location.origin || /^\/(api|media)\//.test(url.pathname) || /\.\w+$/.test(url.pathname)) return;
+  e.preventDefault();
+  navigate(url.pathname + url.search);
+});
+
+renderAccountFoot();
+renderVerifyBanner();
 router();
 setInterval(refreshDueBadge, 5 * 60 * 1000);

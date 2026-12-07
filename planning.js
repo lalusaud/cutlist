@@ -1,5 +1,5 @@
 // Video briefs and checklists.
-import { db, STATUSES } from './db.js';
+import { db, STATUSES, registerSchema } from './db.js';
 import { scopeMissing, syncStrategyItems } from './strategies.js';
 
 export const BRIEF_FIELDS = ['audience', 'hook', 'keywords', 'title_options', 'thumbnail', 'cta', 'notes'];
@@ -184,7 +184,8 @@ export function registerPlanningRoutes({ route, HttpError, readJson, transaction
     for (const { id } of db.prepare('SELECT id FROM videos').all()) syncChecklist(id);
   };
 
-  syncAllVideos(); // videos created before a template existed pick it up on start
+  // Videos created before a template existed pick it up when their database opens.
+  registerSchema(syncAllVideos);
 
   route('GET', '/api/checklist-templates', () =>
     db.prepare('SELECT id FROM checklist_templates').all().map((r) => getTemplate(r.id))

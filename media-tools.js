@@ -2,16 +2,15 @@
 // saved as small JPEGs under data/ai/frames so a chat can show them to the model again.
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, realpathSync, readdirSync } from 'node:fs';
-import { join, extname, basename, isAbsolute, sep } from 'node:path';
+import { join, extname, basename, isAbsolute, sep, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { dataDir, mediaDir } from './db.js';
+import { dataDir, mediaDir, HOSTED } from './db.js';
 
-export const aiDir = join(dataDir, 'ai');
-export const framesDir = join(aiDir, 'frames');
-export const uploadsDir = join(aiDir, 'uploads');
-mkdirSync(framesDir, { recursive: true });
-mkdirSync(uploadsDir, { recursive: true });
+// The current workspace's folders (see db.js).
+const sub = (...p) => { const d = join(dataDir(), 'ai', ...p); mkdirSync(d, { recursive: true }); return d; };
+export const framesDir = () => sub('frames');
+export const uploadsDir = () => sub('uploads');
 
 const FFMPEG_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
 const tool = (name) => FFMPEG_DIRS.map((d) => join(d, name)).find((p) => { try { return statSync(p).isFile(); } catch { return false; } }) || name;
@@ -25,27 +24,38 @@ export const IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 export const TEXT_EXTS = ['.md', '.txt', '.srt', '.vtt', '.json', '.csv', '.html', '.yaml', '.yml'];
 
 // Where the assistant may read files: the projects folder, its own uploads, and style previews.
+// Hosted, the server's disk is not the creator's: only their uploads and style previews.
 export const DEFAULT_FILES_ROOT = join(homedir(), 'YT Projects');
+export const filesRootFor = (setting) => (HOSTED ? uploadsDir() : setting || DEFAULT_FILES_ROOT);
 export function allowedRoots(filesRoot) {
-  return [filesRoot || DEFAULT_FILES_ROOT, uploadsDir, mediaDir].map((r) => { try { return realpathSync(r); } catch { return null; } }).filter(Boolean);
+  const roots = HOSTED ? [uploadsDir(), mediaDir()] : [filesRoot || DEFAULT_FILES_ROOT, uploadsDir(), mediaDir()];
+  return roots.map((r) => { try { return realpathSync(r); } catch { return null; } }).filter(Boolean);
 }
 
 /** Resolve a path the model gave and refuse anything outside the allowed folders. */
 export function safePath(p, filesRoot) {
   let s = String(p ?? '').trim();
-  if (s === '~' || s.startsWith('~/')) s = join(homedir(), s.slice(1));
-  if (!isAbsolute(s)) s = join(filesRoot || DEFAULT_FILES_ROOT, s);
+  if (!HOSTED && (s === '~' || s.startsWith('~/'))) s = join(homedir(), s.slice(1));
+  if (!isAbsolute(s)) s = join(filesRootFor(filesRoot), s);
+  const roots = allowedRoots(filesRoot);
+  const inside = (f) => roots.some((r) => f === r || f.startsWith(r + sep));
+  // Hosted: one answer for "missing" and "not yours", so nothing about the server's disk shows.
+  if (HOSTED) {
+    const nope = () => bad('Only files attached in this workspace can be read');
+    if (!inside(resolve(s))) throw nope();
+    let real;
+    try { real = realpathSync(s); } catch { throw nope(); }
+    if (!inside(real)) throw nope();
+    return real;
+  }
   let real;
   try { real = realpathSync(s); } catch { throw bad(`Not found: ${s}`); }
-  const roots = allowedRoots(filesRoot);
-  if (!roots.some((r) => real === r || real.startsWith(r + sep))) {
-    throw bad(`Outside the folders the assistant may read (${roots.join(', ')})`);
-  }
+  if (!inside(real)) throw bad(`Outside the folders the assistant may read (${roots.join(', ')})`);
   return real;
 }
 
 export function listDir(p, filesRoot) {
-  const dir = safePath(p || filesRoot || DEFAULT_FILES_ROOT, filesRoot);
+  const dir = safePath(p || filesRootFor(filesRoot), filesRoot);
   if (!statSync(dir).isDirectory()) throw bad('That is a file, not a folder');
   return readdirSync(dir, { withFileTypes: true })
     .filter((e) => !e.name.startsWith('.'))
@@ -95,7 +105,7 @@ export async function extractFrames(p, filesRoot, { count = 6, start = 0, end = 
   const frames = [];
   for (let i = 0; i < n; i++) {
     const t = Number((from + ((to - from) * (i + 0.5)) / n).toFixed(2));
-    const out = join(framesDir, `${tag}-${i}.jpg`);
+    const out = join(framesDir(), `${tag}-${i}.jpg`);
     await run('ffmpeg', ['-v', 'error', '-ss', String(t), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '5', '-y', out]);
     frames.push({ t, path: out });
   }
@@ -106,7 +116,7 @@ export async function extractFrames(p, filesRoot, { count = 6, start = 0, end = 
 export async function prepareImage(p, filesRoot) {
   const file = safePath(p, filesRoot);
   if (!IMAGE_EXTS.includes(extname(file).toLowerCase())) throw bad(`Not an image (${IMAGE_EXTS.join(' ')})`);
-  const out = join(framesDir, `${randomBytes(4).toString('hex')}-img.jpg`);
+  const out = join(framesDir(), `${randomBytes(4).toString('hex')}-img.jpg`);
   await run('ffmpeg', ['-v', 'error', '-i', file, '-frames:v', '1', '-vf', "scale='min(1024,iw)':-2", '-q:v', '4', '-y', out]);
   return { file, path: out };
 }
@@ -114,6 +124,6 @@ export async function prepareImage(p, filesRoot) {
 // A frame file as a data URL, but only if it is one of ours.
 export function frameDataUrl(path) {
   const real = realpathSync(path);
-  if (!real.startsWith(realpathSync(framesDir) + sep)) throw new Error('Not a frame file');
+  if (!real.startsWith(realpathSync(framesDir()) + sep)) throw new Error('Not a frame file');
   return `data:image/jpeg;base64,${readFileSync(real).toString('base64')}`;
 }

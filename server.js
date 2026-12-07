@@ -7,7 +7,9 @@ import { execFile } from 'node:child_process';
 import { join, extname, dirname, isAbsolute, normalize } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { db, STATUSES, STYLE_FORMATS, stylesDir, mediaDir, setVideoSlug, findVideoId } from './db.js';
+import { db, HOSTED, STATUSES, STYLE_FORMATS, stylesDir, mediaDir, setVideoSlug, findVideoId } from './db.js';
+// Hosted: accounts, sessions and workspaces in front of everything (see hosted.js).
+const hosted = HOSTED ? await import('./hosted.js') : null;
 import {
   getBrief, briefComplete, assertCanUseStatus, syncChecklist, getChecklist, checklistProgress, registerPlanningRoutes,
 } from './planning.js';
@@ -25,7 +27,9 @@ import { registerAssistantRoutes } from './assistant.js';
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(root, 'public');
 const PORT = Number(process.env.PORT) || 4321;
-const HOST = '127.0.0.1'; // local-only: the app can open folders on this machine
+// Locally the app can open folders on this machine, so it only listens on this machine.
+// Hosted, it sits behind a proxy that terminates HTTPS (HOST=0.0.0.0 in a container).
+const HOST = HOSTED ? process.env.HOST || '0.0.0.0' : '127.0.0.1';
 
 // ---------- helpers ----------
 
@@ -82,7 +86,7 @@ function hydrate(video) {
     ...youtubeFields(video, isShort(tags)),
     overdue: !!video.publish_date && video.status !== 'Published' && video.publish_date < localToday(),
     styles: stylesForVideo.all(video.id).map(({ preview_file, ...s }) => ({ ...s, preview_url: previewUrl(preview_file) })),
-    folder_exists: folderExists(video.resources_path),
+    folder_exists: HOSTED ? null : folderExists(video.resources_path), // the server's disk is not the creator's
     brief_complete: briefComplete(getBrief(video.id)),
     checklist_progress: checklistProgress(video.id, video.status),
     ...linkFields(video),
@@ -336,13 +340,13 @@ function uniqueJsonFile(name, exceptId = 0) {
 }
 
 function readTheme(jsonFile) {
-  try { return JSON.parse(readFileSync(join(stylesDir, jsonFile), 'utf8')).theme ?? {}; }
+  try { return JSON.parse(readFileSync(join(stylesDir(), jsonFile), 'utf8')).theme ?? {}; }
   catch { return null; } // missing or hand-edited into invalid JSON
 }
 
 function writeStyleFile(row, theme) {
   const doc = { name: row.name, format: row.format || 'video', preview: row.preview_file || null, theme };
-  writeFileSync(join(stylesDir, row.json_file), JSON.stringify(doc, null, 2) + '\n');
+  writeFileSync(join(stylesDir(), row.json_file), JSON.stringify(doc, null, 2) + '\n');
 }
 
 const styleCount = db.prepare('SELECT COUNT(*) AS n FROM video_styles WHERE style_id = ?');
@@ -355,7 +359,7 @@ function getStyle(id) {
     ...row,
     theme,
     theme_error: theme === null,
-    json_path: join(stylesDir, row.json_file),
+    json_path: join(stylesDir(), row.json_file),
     preview_url: previewUrl(row.preview_file),
     video_count: styleCount.get(row.id).n,
   };
@@ -401,7 +405,7 @@ route('PUT', '/api/styles/:id', async (req, { id }) => {
   const json_file = s.name === old.name ? old.json_file : uniqueJsonFile(s.name, old.id);
   styleUniqueGuard(() => db.prepare(`UPDATE styles SET name = ?, json_file = ?, format = ?, updated_at = datetime('now') WHERE id = ?`)
     .run(s.name, json_file, s.format, old.id));
-  if (json_file !== old.json_file) { try { renameSync(join(stylesDir, old.json_file), join(stylesDir, json_file)); } catch {} }
+  if (json_file !== old.json_file) { try { renameSync(join(stylesDir(), old.json_file), join(stylesDir(), json_file)); } catch {} }
   writeStyleFile({ name: s.name, json_file, format: s.format, preview_file: old.preview_file }, s.theme);
   return getStyle(old.id);
 });
@@ -409,7 +413,7 @@ route('PUT', '/api/styles/:id', async (req, { id }) => {
 route('DELETE', '/api/styles/:id', (_r, { id }) => {
   const s = getStyle(Number(id));
   db.prepare('DELETE FROM styles WHERE id = ?').run(s.id);
-  for (const f of [join(stylesDir, s.json_file), s.preview_file && join(mediaDir, s.preview_file)]) {
+  for (const f of [join(stylesDir(), s.json_file), s.preview_file && join(mediaDir(), s.preview_file)]) {
     if (f) { try { unlinkSync(f); } catch {} }
   }
   return { ok: true };
@@ -424,7 +428,7 @@ route('PUT', '/api/styles/:id/preview', async (req, { id }) => {
   if (Number(req.headers['content-length']) > MAX_PREVIEW_BYTES) throw new HttpError(413, 'Preview video is larger than 500 MB');
 
   const file = `${slugify(s.name)}-${randomBytes(3).toString('hex')}${ext}`;
-  const tmp = join(mediaDir, `.upload-${file}`);
+  const tmp = join(mediaDir(), `.upload-${file}`);
   let bytes = 0;
   try {
     await pipeline(req, async function* (src) {
@@ -435,21 +439,21 @@ route('PUT', '/api/styles/:id/preview', async (req, { id }) => {
       }
     }, createWriteStream(tmp));
     if (!bytes) throw new HttpError(400, 'Empty file');
-    await rename(tmp, join(mediaDir, file));
+    await rename(tmp, join(mediaDir(), file));
   } catch (e) {
     await unlink(tmp).catch(() => {});
     throw e;
   }
 
   db.prepare(`UPDATE styles SET preview_file = ?, updated_at = datetime('now') WHERE id = ?`).run(file, s.id);
-  if (s.preview_file) await unlink(join(mediaDir, s.preview_file)).catch(() => {});
+  if (s.preview_file) await unlink(join(mediaDir(), s.preview_file)).catch(() => {});
   if (!s.theme_error) writeStyleFile({ ...s, preview_file: file }, s.theme);
   return getStyle(s.id);
 });
 
 route('DELETE', '/api/styles/:id/preview', async (_r, { id }) => {
   const s = getStyle(Number(id));
-  if (s.preview_file) await unlink(join(mediaDir, s.preview_file)).catch(() => {});
+  if (s.preview_file) await unlink(join(mediaDir(), s.preview_file)).catch(() => {});
   db.prepare(`UPDATE styles SET preview_file = NULL, updated_at = datetime('now') WHERE id = ?`).run(s.id);
   if (!s.theme_error) writeStyleFile({ ...s, preview_file: null }, s.theme);
   return getStyle(s.id);
@@ -459,14 +463,14 @@ route('DELETE', '/api/styles/:id/preview', async (_r, { id }) => {
 route('POST', '/api/styles/:id/reveal', (_r, { id }) => {
   const s = getStyle(Number(id));
   if (platform() === 'darwin') execFile('open', ['-R', s.json_path], () => {});
-  else execFile(platform() === 'win32' ? 'explorer' : 'xdg-open', [platform() === 'win32' ? `/select,${s.json_path}` : stylesDir], () => {});
+  else execFile(platform() === 'win32' ? 'explorer' : 'xdg-open', [platform() === 'win32' ? `/select,${s.json_path}` : stylesDir()], () => {});
   return { ok: true };
 });
 
 // Stream preview videos with HTTP Range support so the <video> player can seek.
 async function serveMedia(req, res, name) {
-  const file = join(mediaDir, name);
-  if (name.includes('/') || name.includes('\\') || name.startsWith('.') || !file.startsWith(mediaDir)) throw new HttpError(404, 'Not found');
+  const file = join(mediaDir(), name);
+  if (name.includes('/') || name.includes('\\') || name.startsWith('.') || !file.startsWith(mediaDir())) throw new HttpError(404, 'Not found');
   let size;
   try { size = (await stat(file)).size; } catch { throw new HttpError(404, 'Not found'); }
   const type = Object.entries(VIDEO_EXT).find(([, e]) => e === extname(file))?.[0] || 'application/octet-stream';
@@ -505,8 +509,10 @@ async function serveStatic(res, pathname) {
 
 // ---------- server ----------
 
-createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+// Locally there are no accounts; the page asks so it knows which parts to show.
+if (!HOSTED) route('GET', '/api/auth/me', () => ({ mode: 'local' }));
+
+async function handle(req, res, url) {
   try {
     if (url.pathname === '/api/youtube/callback' && req.method === 'GET') return await handleCallback(req, res, url);
     if (url.pathname.startsWith('/api/')) {
@@ -531,8 +537,14 @@ createServer(async (req, res) => {
     if (status === 500) console.error(e);
     send(res, status, { error: e.message || 'Server error' });
   }
+}
+
+createServer((req, res) => {
+  const url = new URL(req.url, 'http://cutlist.local');
+  return hosted ? hosted.handleHosted(req, res, url, handle) : handle(req, res, url);
 }).listen(PORT, HOST, () => {
-  console.log(`Cutlist running at http://localhost:${PORT}`);
-  if (process.env.CUTLIST_NO_REMINDERS !== '1') startReminders();
-  if (process.env.CUTLIST_NO_YOUTUBE_SYNC !== '1') startYouTubeSync();
+  console.log(HOSTED ? `Cutlist (hosted) listening on ${HOST}:${PORT}` : `Cutlist running at http://localhost:${PORT}`);
+  // macOS notifications are for the local app; hosted reminders will go out by email.
+  if (!HOSTED && process.env.CUTLIST_NO_REMINDERS !== '1') startReminders();
+  if (process.env.CUTLIST_NO_YOUTUBE_SYNC !== '1') startYouTubeSync(hosted ? hosted.startForEachWorkspace : undefined);
 });
