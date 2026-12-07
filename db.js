@@ -169,6 +169,10 @@ if (!db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'paren
   db.exec('ALTER TABLE videos ADD COLUMN parent_id INTEGER REFERENCES videos(id) ON DELETE SET NULL');
 }
 db.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('shorts_per_video', '2')").run();
+// skip_shorts: this full-length video gets no Shorts, so nothing nags about cutting them.
+if (!db.prepare('PRAGMA table_info(videos)').all().some((c) => c.name === 'skip_shorts')) {
+  db.exec('ALTER TABLE videos ADD COLUMN skip_shorts INTEGER NOT NULL DEFAULT 0');
+}
 
 // ---------- video addresses ----------
 // slug: the video's address in the app (#/videos/<slug>), made from its title.

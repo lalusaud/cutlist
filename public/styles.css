@@ -886,3 +886,9 @@ dialog .row-2 input, dialog .row-2 select { width: 100%; min-width: 0; box-sizin
 .msg-page { display: flex; align-items: center; gap: 4px; font-size: 11.5px; opacity: .85; margin-bottom: 4px; }
 .msg-page .i { width: 12px; height: 12px; }
 @media (max-width: 600px) { #ai-panel { right: 16px; left: 16px; width: auto; bottom: 84px; } #ai-fab { right: 16px; bottom: 16px; } }
+
+/* Skip Shorts switch on a video's Shorts card */
+.shorts-actions { display: flex; align-items: center; gap: 12px; }
+.skip-shorts { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.skip-shorts input { margin: 0; accent-color: var(--accent, currentColor); }
+.shorts-skipped .shorts-list { opacity: .6; }

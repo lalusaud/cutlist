@@ -458,12 +458,18 @@ async function renderVideoDetail(id) {
 // ---------- Shorts from a video ----------
 
 function shortsCard(v) {
-  const target = SETTINGS.shorts_per_video || 0;
-  return `<section class="card">
+  const target = v.skip_shorts ? 0 : SETTINGS.shorts_per_video || 0;
+  return `<section class="card${v.skip_shorts ? ' shorts-skipped' : ''}">
     <div class="card-head">
       <h2>${icon('scissors')}Shorts from this video <span class="count">${v.shorts.length}${target ? `/${target}` : ''}</span></h2>
-      ${SETTINGS.shorts_tag_id ? `<button class="btn primary sm" data-new-short-for="${v.id}">${icon('plus')}New Short from this video</button>` : ''}
+      <div class="shorts-actions">
+        <label class="skip-shorts" title="No reminders to cut Shorts for this video">
+          <input type="checkbox" id="skip-shorts" aria-label="Skip Shorts for this video" ${v.skip_shorts ? 'checked' : ''} /> Skip Shorts
+        </label>
+        ${SETTINGS.shorts_tag_id && !v.skip_shorts ? `<button class="btn primary sm" data-new-short-for="${v.id}">${icon('plus')}New Short from this video</button>` : ''}
+      </div>
     </div>
+    ${v.skip_shorts ? `<p class="muted">Shorts are skipped for this video, so nothing reminds you to cut them${v.shorts.length ? '. The ones already linked stay below' : ''}.</p>` : ''}
     ${v.shorts.length ? `<ul class="shorts-list">${v.shorts.map((s) => `
       <li><a href="${videoHref(s)}">
         <span class="short-badge">S</span>
@@ -472,7 +478,7 @@ function shortsCard(v) {
         <span class="nowrap">${publishBadge(s)}</span>
         ${s.link_warning ? `<span class="warn" title="${esc(s.link_warning)}">⚠ goes out first</span>` : ''}
       </a></li>`).join('')}</ul>`
-      : `<p class="muted">${SETTINGS.shorts_tag_id
+      : v.skip_shorts ? '' : `<p class="muted">${SETTINGS.shorts_tag_id
           ? 'No Shorts linked yet. Cut a few from this video to send viewers here.'
           : 'Pick which tag marks a Short in <a href="#/settings">Settings → Posting goal</a> to link Shorts.'}</p>`}
   </section>`;
@@ -778,6 +784,15 @@ let currentVideo = null;
 
 function bindVideoDetail(v) {
   currentVideo = v;
+  $('#skip-shorts')?.addEventListener('change', async (e) => {
+    const skip = e.target.checked;
+    try {
+      await api(`/videos/${v.id}/shorts`, { method: 'PATCH', body: { skip } });
+      toast(skip ? 'Shorts skipped for this video' : 'Shorts back on for this video');
+      refreshDueBadge();
+      router();
+    } catch (err) { e.target.checked = !skip; toast(err.message, 'err'); }
+  });
   const scope = $('#scope-form');
   const scopeBody = () => {
     const fd = new FormData(scope);
@@ -1768,7 +1783,7 @@ function perfCard(p, bench) {
       ${metricPill('Likes', num(m.likes))}
     </div>` : ''}
     <div class="perf-meta">
-      ${p.is_short ? '' : `<span class="prep ${p.shorts.have >= p.shorts.want ? 'ok' : 'warn'}">${icon('scissors')}${p.shorts.have}/${p.shorts.want} Shorts</span>`}
+      ${p.is_short ? '' : p.shorts.skipped ? `<span class="prep">${icon('scissors')}Shorts skipped</span>` : `<span class="prep ${p.shorts.have >= p.shorts.want ? 'ok' : 'warn'}">${icon('scissors')}${p.shorts.have}/${p.shorts.want} Shorts</span>`}
       ${p.promo.total ? `<span class="prep ${p.promo.overdue ? 'warn' : p.promo.done === p.promo.total ? 'ok' : ''}">${icon('megaphone')}${p.promo.done}/${p.promo.total} posts${p.promo.overdue ? ` · ${p.promo.overdue} late` : ''}</span>` : ''}
     </div>
     ${adviceList(p.advice)}

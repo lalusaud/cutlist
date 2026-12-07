@@ -55,11 +55,12 @@ export function linkFields(video) {
 export const shortsFor = (videoId) =>
   db.prepare('SELECT * FROM videos WHERE parent_id = ? ORDER BY publish_date IS NULL, publish_date, id').all(videoId);
 
-// Full-length videos in production or published that have fewer Shorts than the target.
+// Full-length videos in production or published that have fewer Shorts than the target
+// (unless Shorts are skipped for them).
 export function videosNeedingShorts(hydrate) {
   const target = Number(db.prepare("SELECT value FROM app_settings WHERE key = 'shorts_per_video'").get()?.value) || 0;
   if (!target) return { target, videos: [] };
   const videos = db.prepare("SELECT * FROM videos WHERE status != 'Idea' ORDER BY publish_date IS NULL, publish_date DESC, updated_at DESC").all()
-    .map(hydrate).filter((v) => !v.is_short && v.shorts_count < target);
+    .map(hydrate).filter((v) => !v.is_short && !v.skip_shorts && v.shorts_count < target);
   return { target, videos };
 }

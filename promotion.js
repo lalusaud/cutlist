@@ -151,7 +151,7 @@ export function dueItems({ until = null } = {}) {
   const today = localToday();
   const settings = getSettings();
   const items = [];
-  const videos = db.prepare('SELECT id, slug, title, status, publish_date, parent_id FROM videos').all();
+  const videos = db.prepare('SELECT id, slug, title, status, publish_date, parent_id, skip_shorts FROM videos').all();
   const shortsCount = db.prepare('SELECT COUNT(*) AS n FROM videos WHERE parent_id = ?');
   const metricRow = db.prepare('SELECT * FROM video_metrics WHERE video_id = ? AND period = ?');
   const ref = (v) => ({ video_id: v.id, slug: v.slug, video_title: v.title, is_short: videoIsShort(v.id, settings) });
@@ -165,7 +165,7 @@ export function dueItems({ until = null } = {}) {
     }
     // Shorts to cut, three days before the long video goes out (or now, if it already has)
     const want = settings.shorts_per_video;
-    if (!short && want && v.status !== 'Idea' && v.publish_date) {
+    if (!short && want && !v.skip_shorts && v.status !== 'Idea' && v.publish_date) {
       const have = shortsCount.get(v.id).n;
       if (have < want) {
         items.push({ key: `shorts:${v.id}:${have}`, kind: 'shorts', due: addDays(v.publish_date, -3), ...ref(v),

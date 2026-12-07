@@ -95,7 +95,7 @@ const strategyId = async (name) => (name ? byName(await api('GET', '/strategies'
 
 const brief = (v) => ({
   id: v.id, slug: v.slug, title: v.title, status: v.status, publish_date: v.publish_date, resources_path: v.resources_path,
-  is_short: v.is_short, promotes: v.parent ? { id: v.parent.id, title: v.parent.title } : null,
+  is_short: v.is_short, ...(v.is_short ? {} : { skip_shorts: !!v.skip_shorts }), promotes: v.parent ? { id: v.parent.id, title: v.parent.title } : null,
   tags: v.tags?.map((t) => t.name), styles: v.styles?.map((s) => s.name),
   strategy: v.strategy?.name ?? null, second_strategy: v.strategy2?.name ?? null, needs: v.scope_missing,
 });
@@ -132,20 +132,23 @@ const TOOLS = [
   ['create_video', 'Create a new video project (a full-length video, or a Short if tagged "YouTube Shorts"). New videos start in Idea.',
     S({ title: str('Title'), publish_date: str('Planned publish day, YYYY-MM-DD'), resources_path: str('Folder on this Mac with its files'),
       tags: strs('Tag names; missing tags are created'), styles: strs('Style names'), strategy: str('Main strategy name'),
-      second_strategy: str('Optional second strategy name'), promotes: str('For a Short: the full-length video it points to (id, slug or title)') }, ['title']),
+      second_strategy: str('Optional second strategy name'), promotes: str('For a Short: the full-length video it points to (id, slug or title)'),
+      skip_shorts: { type: 'boolean', description: 'true if this full-length video will get no Shorts' } }, ['title']),
     async (a) => {
       const created = [];
       const body = { title: a.title, status: 'Idea', resources_path: a.resources_path || '', publish_date: a.publish_date || null,
         tag_ids: await tagIds(a.tags || [], created), style_ids: await styleIds(a.styles || []),
         strategy_id: await strategyId(a.strategy), strategy2_id: await strategyId(a.second_strategy) };
       if (a.promotes) body.parent_id = (await findVideo(a.promotes)).id;
+      if (a.skip_shorts) body.skip_shorts = true;
       const v = await api('POST', '/videos', body);
       return { result: { created: brief(v), new_tags: created }, ui: { text: `Created video “${v.title}”`, href: link(v) } };
     }],
-  ['update_video', 'Change a video: title, status (stage), publish date, folder, tags, styles, strategies or the video a Short promotes. Only the fields given change.',
+  ['update_video', 'Change a video: title, status (stage), publish date, folder, tags, styles, strategies, the video a Short promotes, or whether a full-length video skips Shorts. Only the fields given change.',
     S({ video: VIDEO, title: str('New title'), status: str('Idea, Scripting, Filming, Editing or Published'), publish_date: str('YYYY-MM-DD, or empty to clear'),
       resources_path: str('Folder'), tags: strs('Replace the tags with these'), styles: strs('Replace the styles with these'),
-      strategy: str('Main strategy'), second_strategy: str('Second strategy'), promotes: str('Full-length video this Short points to') }, ['video']),
+      strategy: str('Main strategy'), second_strategy: str('Second strategy'), promotes: str('Full-length video this Short points to'),
+      skip_shorts: { type: 'boolean', description: 'true: this full-length video gets no Shorts (no reminders to cut them); false: back to the usual Shorts target' } }, ['video']),
     async (a) => {
       const v = await findVideo(a.video);
       const created = [];
@@ -160,6 +163,7 @@ const TOOLS = [
         body.strategy2_id = 'second_strategy' in a ? await strategyId(a.second_strategy) : v.strategy2_id;
       }
       if (a.promotes) body.parent_id = (await findVideo(a.promotes)).id;
+      if (typeof a.skip_shorts === 'boolean') body.skip_shorts = a.skip_shorts;
       const out = await api('PUT', `/videos/${v.id}`, body);
       return { result: { updated: brief(out), new_tags: created }, ui: { text: `Updated “${out.title}”`, href: link(out) } };
     }],

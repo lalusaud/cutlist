@@ -77,6 +77,7 @@ function hydrate(video) {
     ...video,
     tags,
     is_short: isShort(tags),
+    skip_shorts: !!video.skip_shorts,
     overdue: !!video.publish_date && video.status !== 'Published' && video.publish_date < localToday(),
     styles: stylesForVideo.all(video.id).map(({ preview_file, ...s }) => ({ ...s, preview_url: previewUrl(preview_file) })),
     folder_exists: folderExists(video.resources_path),
@@ -99,7 +100,11 @@ function validateVideo(body) {
   const resources_path = String(body.resources_path ?? '').trim();
   const status = STATUSES.includes(body.status) ? body.status : 'Idea';
   const ids = (a) => (Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []);
-  return { title, resources_path, status, publish_date: parsePublishDate(body), parent_id: parseParentId(body), strategies: parseStrategies(body), tagIds: ids(body.tag_ids), styleIds: ids(body.style_ids) };
+  return { title, resources_path, status, publish_date: parsePublishDate(body), parent_id: parseParentId(body), skip_shorts: 'skip_shorts' in body ? !!body.skip_shorts : undefined, strategies: parseStrategies(body), tagIds: ids(body.tag_ids), styleIds: ids(body.style_ids) };
+}
+
+function setSkipShorts(videoId, skip) {
+  db.prepare(`UPDATE videos SET skip_shorts = ?, updated_at = datetime('now') WHERE id = ?`).run(skip ? 1 : 0, videoId);
 }
 
 function setVideoStyles(videoId, styleIds) {
@@ -214,6 +219,7 @@ route('POST', '/api/videos', async (req) => {
     setVideoStyles(r.lastInsertRowid, v.styleIds);
     syncChecklist(Number(r.lastInsertRowid));
     setParent(Number(r.lastInsertRowid), v.parent_id ?? null);
+    if (v.skip_shorts) setSkipShorts(Number(r.lastInsertRowid), true);
     syncPromo(Number(r.lastInsertRowid));
     return Number(r.lastInsertRowid);
   });
@@ -233,8 +239,18 @@ route('PUT', '/api/videos/:id', async (req, { id }) => {
     setVideoStyles(Number(id), v.styleIds);
     syncChecklist(Number(id));
     setParent(Number(id), v.parent_id);
+    if (v.skip_shorts !== undefined) setSkipShorts(Number(id), v.skip_shorts);
     syncPromo(Number(id));
   });
+  return getVideo(Number(id));
+});
+
+// Turn Shorts off (or back on) for one full-length video.
+route('PATCH', '/api/videos/:id/shorts', async (req, { id }) => {
+  const body = await readJson(req);
+  if (typeof body.skip !== 'boolean') throw new HttpError(400, 'Send {"skip": true} or {"skip": false}');
+  getVideo(Number(id));
+  setSkipShorts(Number(id), body.skip);
   return getVideo(Number(id));
 });
 

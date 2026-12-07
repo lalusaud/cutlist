@@ -112,7 +112,7 @@ export function performance() {
     videos: rows.map(({ v, short, m }) => {
       const daysLive = v.publish_date ? Math.max(0, daysBetween(v.publish_date, today)) : 0;
       const kindRows = rows.filter((r) => r.short === short && r.m);
-      const shorts = { have: shortsCount.get(v.id).n, want: settings.shorts_per_video, linked: !!v.parent_id };
+      const shorts = { have: shortsCount.get(v.id).n, want: v.skip_shorts ? 0 : settings.shorts_per_video, skipped: !!v.skip_shorts, linked: !!v.parent_id };
       const promo = promoProgress(v.id);
       // Only compare against the channel once there are others to compare with.
       const med = kindRows.length >= 3 ? medians[short ? 'short' : 'long'] : null;

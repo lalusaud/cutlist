@@ -79,6 +79,14 @@ test('a long video short of Shorts is flagged three days before it goes out', ()
   assert.ok(!dueItems().some((i) => i.video_id === v && i.kind === 'shorts'));
 });
 
+test('a video with Shorts skipped is never flagged for Shorts', () => {
+  const v = makeVideo({ status: 'Editing', publish_date: addDays(today, 2) });
+  assert.ok(dueItems().some((i) => i.video_id === v && i.kind === 'shorts'));
+  db.prepare('UPDATE videos SET skip_shorts = 1 WHERE id = ?').run(v);
+  assert.ok(!dueItems().some((i) => i.video_id === v && i.kind === 'shorts'));
+  assert.ok(dueItems().some((i) => i.video_id === v && i.kind === 'publish'), 'other reminders carry on');
+});
+
 test('numbers are due 2 and 30 days after publishing, and stop once logged', () => {
   const v = makeVideo({ publish_date: addDays(today, -3) });
   assert.deepEqual(dueItems({ until: today }).filter((i) => i.video_id === v && i.kind === 'results').map((i) => i.key), [`results:${v}:48h`]);
