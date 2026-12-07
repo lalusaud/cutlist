@@ -80,6 +80,7 @@ const routes = {
   calendar: renderCalendar,
   analytics: renderAnalytics,
   growth: renderGrowth,
+  assistant: renderAssistant,
 };
 
 let lastPath = null;
@@ -1135,8 +1136,8 @@ function analyticsEmpty(a, kind, days, period) {
 // ---------- settings ----------
 
 async function renderSettings() {
-  let goal, promo;
-  [TEMPLATES, goal, promo] = await Promise.all([api('/checklist-templates'), api('/settings'), api('/promo-settings')]);
+  let goal, promo, aiSettings;
+  [TEMPLATES, goal, promo, AI_PROVIDERS, aiSettings] = await Promise.all([api('/checklist-templates'), api('/settings'), api('/promo-settings'), api('/ai/providers'), api('/ai/settings')]);
   const appliesText = (t) => t.applies_to === 'all' ? 'All videos'
     : `${t.applies_to === 'with_tag' ? 'Only videos tagged' : 'Videos not tagged'} ${t.tag_name ? tagChip({ name: t.tag_name, color: t.tag_color }) : '<span class="warn">(tag deleted)</span>'}`;
   view.innerHTML = `
@@ -1160,6 +1161,8 @@ async function renderSettings() {
     </section>
 
     ${promoSettingsCard(promo)}
+
+    ${aiProvidersCard(AI_PROVIDERS, aiSettings)}
 
     <section class="card">
       <h2>${icon('tag')}Tags</h2>
@@ -1249,6 +1252,7 @@ async function renderSettings() {
   });
 
   bindPromoSettings();
+  bindAiSettings();
 
   $('#tag-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1913,6 +1917,296 @@ document.addEventListener('click', async (e) => {
       toast(r.sent ? `Sent a reminder for ${r.sent} item${r.sent === 1 ? '' : 's'}` : 'Nothing new to remind you about today');
     }
   } catch (err) { toast(err.message, 'err'); }
+});
+
+// ---------- AI providers (Settings) ----------
+
+let AI_PROVIDERS = [];
+
+function aiProvidersCard(list, aiSettings) {
+  return `<section class="card">
+    <div class="card-head">
+      <h2>${icon('sparkles')}AI providers</h2>
+      <button class="btn primary sm" data-new-provider>${icon('plus')}Add provider</button>
+    </div>
+    <p class="muted small-note">Any server that speaks the OpenAI chat API: a model on your DGX Spark through Ollama (<code>http://spark:11434/v1</code>), vLLM or Open WebUI (<code>https://…/api</code>), LM Studio, or a hosted service like OpenRouter. The model needs tool calling for the <a href="#/assistant">Assistant</a> to change things, and image input to read a reference video. Keys stay in Cutlist's database on this Mac.</p>
+    ${list.length ? `<ul class="template-list">${list.map((p) => `
+      <li>
+        <div class="tpl-main">
+          <div class="tpl-title"><strong>${esc(p.name)}</strong>${p.is_default ? ' <span class="goal-chip">Default</span>' : ''}${p.vision ? ' <span class="goal-chip">Sees images</span>' : ''}</div>
+          <div class="muted small tpl-meta"><code>${esc(p.model)}</code> · ${esc(p.base_url)} · ${p.has_key ? `key ${esc(p.key_hint)}` : 'no key'}</div>
+        </div>
+        <div class="row-actions">
+          ${p.is_default ? '' : `<button class="btn ghost sm" data-default-provider="${p.id}">Make default</button>`}
+          <button class="btn ghost sm" data-test-provider="${p.id}">Test</button>
+          <button class="icon-action" data-edit-provider="${p.id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
+          <button class="icon-action danger" data-delete-provider="${p.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
+        </div>
+      </li>`).join('')}</ul>` : '<p class="muted">No providers yet.</p>'}
+    <form class="goal-form ai-root-form" id="ai-root-form">
+      <label class="grow">Folder the assistant may read
+        <input name="files_root" value="${esc(aiSettings.files_root)}" spellcheck="false" autocomplete="off" /></label>
+      <button class="btn ghost">Save folder</button>
+    </form>
+    <p class="muted small-note goal-note">The assistant can list and read text files, look at videos and images inside this folder and in files you attach. It can add and edit videos, briefs, styles, posts and numbers, but it can't delete anything.</p>
+  </section>`;
+}
+
+function providerDialogHtml() {
+  return `<dialog id="provider-dialog">
+    <form id="provider-form" method="dialog">
+      <h2 id="provider-dialog-title">Add AI provider</h2>
+      <label>Name <input name="name" required maxlength="60" placeholder="e.g. Spark Qwen" autocomplete="off" /></label>
+      <label>Base URL
+        <input name="base_url" required placeholder="http://spark.local:11434/v1" autocomplete="off" spellcheck="false" />
+        <small>The address before <code>/chat/completions</code>.</small></label>
+      <label>Model <input name="model" required placeholder="e.g. qwen3-vl:32b" autocomplete="off" spellcheck="false" /></label>
+      <label>API key
+        <input name="api_key" type="password" autocomplete="new-password" placeholder="Leave empty if the server needs none" />
+        <small id="provider-key-note"></small></label>
+      <label class="inline-check" id="provider-clear-wrap" hidden><input type="checkbox" name="clear_key" /> Remove the saved key</label>
+      <label class="inline-check"><input type="checkbox" name="vision" /> Can see images (needed to read a reference video)</label>
+      <p class="muted small" id="provider-test-result" role="status"></p>
+      <p class="form-error" id="provider-form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="provider-test-btn">Test</button>
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button type="submit" class="btn primary">Save provider</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+document.body.insertAdjacentHTML('beforeend', providerDialogHtml());
+const providerDialog = $('#provider-dialog');
+const providerForm = $('#provider-form');
+providerDialog.addEventListener('click', (e) => { if (e.target === providerDialog) providerDialog.close(); });
+let editingProvider = null;
+
+function openProviderDialog(p = null) {
+  editingProvider = p;
+  providerForm.reset();
+  $('#provider-dialog-title').textContent = p ? `Edit ${p.name}` : 'Add AI provider';
+  $('#provider-form-error').textContent = '';
+  $('#provider-test-result').textContent = '';
+  if (p) {
+    providerForm.name.value = p.name;
+    providerForm.base_url.value = p.base_url;
+    providerForm.model.value = p.model;
+    providerForm.vision.checked = p.vision;
+  }
+  $('#provider-key-note').textContent = p?.has_key ? `A key ending ${p.key_hint} is saved. Leave this empty to keep it.` : 'Ollama and most local servers need no key.';
+  $('#provider-clear-wrap').hidden = !p?.has_key;
+  providerDialog.showModal();
+}
+
+const providerBody = () => {
+  const fd = new FormData(providerForm);
+  return { name: fd.get('name'), base_url: fd.get('base_url'), model: fd.get('model'), api_key: fd.get('api_key'), vision: fd.has('vision'), clear_key: fd.has('clear_key') };
+};
+
+providerForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    if (editingProvider) await api(`/ai/providers/${editingProvider.id}`, { method: 'PUT', body: providerBody() });
+    else await api('/ai/providers', { method: 'POST', body: providerBody() });
+    providerDialog.close();
+    toast('Provider saved');
+    router();
+  } catch (err) { $('#provider-form-error').textContent = err.message; }
+});
+
+$('#provider-test-btn').addEventListener('click', async () => {
+  const out = $('#provider-test-result');
+  out.textContent = 'Testing…';
+  $('#provider-form-error').textContent = '';
+  try {
+    const r = await api('/ai/providers/test', { method: 'POST', body: { ...providerBody(), id: editingProvider?.id } });
+    out.textContent = `Works. ${(r.ms / 1000).toFixed(1)} s, replied “${r.reply}”.`;
+  } catch (err) { out.textContent = ''; $('#provider-form-error').textContent = err.message; }
+});
+
+function bindAiSettings() {
+  $('#ai-root-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('/ai/settings', { method: 'PUT', body: { files_root: e.target.files_root.value } }); toast('Folder saved'); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-new-provider],[data-edit-provider],[data-delete-provider],[data-test-provider],[data-default-provider]');
+  if (!el) return;
+  const d = el.dataset;
+  const find = (id) => AI_PROVIDERS.find((p) => p.id === Number(id));
+  try {
+    if ('newProvider' in d) openProviderDialog();
+    else if (d.editProvider) openProviderDialog(find(d.editProvider));
+    else if (d.deleteProvider) {
+      if (!confirm(`Delete the provider "${find(d.deleteProvider)?.name}" and its saved key?`)) return;
+      await api(`/ai/providers/${d.deleteProvider}`, { method: 'DELETE' });
+      toast('Provider deleted');
+      router();
+    } else if (d.defaultProvider) {
+      await api(`/ai/providers/${d.defaultProvider}`, { method: 'PUT', body: { is_default: true } });
+      router();
+    } else if (d.testProvider) {
+      el.disabled = true;
+      el.textContent = 'Testing…';
+      try {
+        const r = await api('/ai/providers/test', { method: 'POST', body: { id: Number(d.testProvider) } });
+        toast(`${find(d.testProvider)?.name} works (${(r.ms / 1000).toFixed(1)} s)`);
+      } finally { el.disabled = false; el.textContent = 'Test'; }
+    }
+  } catch (err) { toast(err.message, 'err'); }
+});
+
+// ---------- Assistant ----------
+
+const ASSIST_EXAMPLES = [
+  'Add a new video "Top 5 local AI models for coding" for next Saturday, tagged Explainer, and write its brief.',
+  'Create a new Shorts style from the reference video I attach.',
+  'What is due this week, and which video needs the most help with reach?',
+  'Read video_3/video_3_plan.md and fill in the brief for the Press Enter video.',
+];
+let chatPoll = null;
+let pendingAttachments = [];
+
+const mdLite = (s) => esc(s)
+  .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  .replace(/`([^`]+)`/g, '<code>$1</code>')
+  .replace(/\n/g, '<br>');
+
+function chatMessagesHtml(chat) {
+  const out = [];
+  for (const m of chat.messages) {
+    if (m.role === 'user') {
+      out.push(`<div class="msg user"><div class="bubble">${mdLite(m.content.replace(/\n\n\[Attached: .*\]$/s, ''))}${m.meta?.attachments ? `<div class="msg-att">${icon('link')}${m.meta.attachments.map(esc).join(', ')}</div>` : ''}</div></div>`);
+    } else if (m.role === 'assistant') {
+      if (m.content?.trim()) out.push(`<div class="msg ai"><div class="bubble">${mdLite(m.content.trim())}</div></div>`);
+    } else if (m.role === 'tool' && m.meta) {
+      out.push(`<div class="msg step ${m.meta.error ? 'err' : ''}">${icon(m.meta.error ? 'alert' : 'check')}
+        ${m.meta.href ? `<a href="${esc(m.meta.href)}">${esc(m.meta.text)}</a>` : `<span>${esc(m.meta.text)}</span>`}
+        ${m.images ? `<span class="muted small">· ${m.images} image${m.images === 1 ? '' : 's'}</span>` : ''}</div>`);
+    }
+  }
+  if (chat.running) {
+    if (chat.partial) out.push(`<div class="msg ai"><div class="bubble">${mdLite(chat.partial)}</div></div>`);
+    out.push(`<div class="msg step working">${icon('loader', 'spin')}<span>${esc(chat.step || 'Working…')}</span></div>`);
+  }
+  if (chat.error) out.push(`<div class="msg step err">${icon('alert')}<span>${esc(chat.error)}</span></div>`);
+  return out.join('');
+}
+
+async function renderAssistant(chatId) {
+  clearTimeout(chatPoll);
+  const [providers, chats] = await Promise.all([api('/ai/providers'), api('/ai/chats')]);
+  AI_PROVIDERS = providers;
+  if (!providers.length) {
+    view.innerHTML = `<header class="page-head"><div><h1>Assistant</h1><p class="sub">Ask in plain words; it works in Cutlist for you.</p></div></header>
+      <section class="card"><div class="empty">${icon('sparkles', 'empty-ic')}<p>Add an AI provider first: a model on your DGX Spark or any OpenAI-compatible service.</p>
+      <a class="btn primary" href="#/settings">${icon('settings')}Open Settings</a></div></section>`;
+    return;
+  }
+  const chat = chatId ? await api(`/ai/chats/${chatId}`).catch(() => null) : null;
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Assistant</h1><p class="sub">Ask in plain words: it adds videos, writes briefs, builds styles from a reference video, and more. It never deletes.</p></div>
+      <a class="btn ghost" href="#/assistant">${icon('plus')}New chat</a>
+    </header>
+    <div class="assist">
+      <aside class="assist-chats card">
+        <h3>Chats</h3>
+        ${chats.length ? `<ul>${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="#/assistant/${c.id}">
+          <span class="un-title">${esc(c.title)}</span><span class="muted small">${esc(timeAgo(c.updated_at))}${c.provider ? ` · ${esc(c.provider)}` : ''}</span></a></li>`).join('')}</ul>`
+          : '<p class="muted small">No chats yet.</p>'}
+      </aside>
+      <section class="assist-main card">
+        <div class="chat-log" id="chat-log">${chat ? chatMessagesHtml(chat) : `
+          <div class="assist-intro"><p class="muted">Try:</p>
+          ${ASSIST_EXAMPLES.map((x) => `<button class="example" data-example="${esc(x)}">${esc(x)}</button>`).join('')}</div>`}</div>
+        <form class="chat-form" id="chat-form">
+          <div class="chat-atts" id="chat-atts"></div>
+          <textarea name="text" rows="3" placeholder="Ask the assistant…  (⌘↩ to send)" required></textarea>
+          <div class="chat-bar">
+            <label class="btn ghost sm attach">${icon('upload')}Attach<input type="file" id="chat-file" multiple hidden accept="video/*,image/*,.md,.txt,.srt,.vtt,.json" /></label>
+            <select name="provider_id" aria-label="AI provider">${providers.map((p) => `<option value="${p.id}" ${(chat ? chat.provider_id === p.id : p.is_default) ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('')}</select>
+            <span class="grow"></span>
+            ${chat?.running ? `<button type="button" class="btn ghost" data-stop-chat="${chat.id}">Stop</button>` : ''}
+            <button class="btn primary" ${chat?.running ? 'disabled' : ''}>${icon('arrowRight')}Send</button>
+          </div>
+        </form>
+      </section>
+    </div>`;
+  const log = $('#chat-log');
+  log.scrollTop = log.scrollHeight;
+  renderAttachments();
+  bindAssistant(chat);
+  if (chat?.running) pollChat(chat.id);
+}
+
+function renderAttachments() {
+  const box = $('#chat-atts');
+  if (!box) return;
+  box.innerHTML = pendingAttachments.map((a, i) => `<span class="chip att-chip">${a.uploading ? icon('loader', 'spin') : icon('file')}${esc(a.name)}${a.info ? ` <small>${a.info.duration_s}s · ${a.info.width}×${a.info.height}</small>` : ''}
+    <button type="button" data-remove-att="${i}" aria-label="Remove">${icon('x')}</button></span>`).join('');
+}
+
+async function uploadAttachment(file) {
+  const entry = { name: file.name, uploading: true };
+  pendingAttachments.push(entry);
+  renderAttachments();
+  try {
+    const res = await fetch(`/api/ai/uploads?name=${encodeURIComponent(file.name)}`, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    Object.assign(entry, { uploading: false, path: data.path, info: data.info });
+  } catch (err) {
+    pendingAttachments = pendingAttachments.filter((a) => a !== entry);
+    toast(err.message, 'err');
+  }
+  renderAttachments();
+}
+
+function pollChat(id) {
+  clearTimeout(chatPoll);
+  chatPoll = setTimeout(async () => {
+    if (location.hash.split('?')[0] !== `#/assistant/${id}`) return;
+    try {
+      const chat = await api(`/ai/chats/${id}`);
+      const log = $('#chat-log');
+      const atBottom = log && log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+      if (log) { log.innerHTML = chatMessagesHtml(chat); if (atBottom) log.scrollTop = log.scrollHeight; }
+      if (chat.running) pollChat(id); else { refreshDueBadge(); renderAssistant(id); }
+    } catch { pollChat(id); }
+  }, 1200);
+}
+
+function bindAssistant(chat) {
+  const form = $('#chat-form');
+  form.text.focus();
+  form.text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); } });
+  $('#chat-file').addEventListener('change', (e) => { [...e.target.files].forEach(uploadAttachment); e.target.value = ''; });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (pendingAttachments.some((a) => a.uploading)) { toast('Wait for the upload to finish', 'err'); return; }
+    const text = form.text.value.trim();
+    if (!text) return;
+    const provider_id = Number(form.provider_id.value);
+    try {
+      const c = chat || await api('/ai/chats', { method: 'POST', body: { provider_id } });
+      await api(`/ai/chats/${c.id}/messages`, { method: 'POST', body: { text, provider_id, attachments: pendingAttachments.map((a) => a.path) } });
+      pendingAttachments = [];
+      if (location.hash === `#/assistant/${c.id}`) renderAssistant(c.id); else location.hash = `#/assistant/${c.id}`;
+    } catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-example],[data-remove-att],[data-stop-chat]');
+  if (!el) return;
+  if (el.dataset.example) { const t = $('#chat-form')?.text; if (t) { t.value = el.dataset.example; t.focus(); } }
+  else if (el.dataset.removeAtt) { pendingAttachments.splice(Number(el.dataset.removeAtt), 1); renderAttachments(); }
+  else if (el.dataset.stopChat) { await api(`/ai/chats/${el.dataset.stopChat}/stop`, { method: 'POST' }).catch(() => {}); }
 });
 
 router();

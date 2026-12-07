@@ -8,7 +8,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check db.js && node --check metrics.js && node --check planning.js && node --check schedule.js && node --check shorts.js && node --check strategies.js && node --check promotion.js && node --check growth.js && node --check notify.js && node --check public/app.js && node --check public/icons.js"
+    "check": "node --check server.js && node --check db.js && node --check metrics.js && node --check planning.js && node --check schedule.js && node --check shorts.js && node --check strategies.js && node --check promotion.js && node --check growth.js && node --check notify.js && node --check ai-providers.js && node --check media-tools.js && node --check assistant.js && node --check public/app.js && node --check public/icons.js"
   },
   "engines": {
     "node": ">=22.13"

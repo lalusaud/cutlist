@@ -18,6 +18,8 @@ import { getMetrics, resultsCondition, videosNeedingResults, registerMetricsRout
 import { syncPromo, getPromoTasks, promoProgress, registerPromotionRoutes } from './promotion.js';
 import { registerGrowthRoutes } from './growth.js';
 import { startReminders, checkReminders, showNotification } from './notify.js';
+import { registerProviderRoutes } from './ai-providers.js';
+import { registerAssistantRoutes } from './assistant.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(root, 'public');
@@ -284,6 +286,8 @@ registerScheduleRoutes({ route, HttpError, readJson, getVideo, hydrate });
 registerMetricsRoutes({ route, HttpError, readJson, getVideo });
 registerPromotionRoutes({ route, HttpError, readJson, getVideo });
 registerGrowthRoutes({ route, getVideo });
+registerProviderRoutes({ route, readJson });
+registerAssistantRoutes({ route, readJson, port: PORT });
 
 // Send a sample reminder, so you can check macOS shows them (System Settings → Notifications → Script Editor).
 route('POST', '/api/notify/test', async () => ({ ok: await showNotification('Reminders are working', 'You will see one of these when a post or a Short is due.') }));
