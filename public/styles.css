@@ -859,3 +859,30 @@ dialog .row-2 input, dialog .row-2 select { width: 100%; min-width: 0; box-sizin
 .ai-root-form label.grow input { width: 100%; }
 @media (max-width: 860px) { .assist { grid-template-columns: 1fr; } .assist-chats ul { max-height: 160px; } }
 .page-head .btn { white-space: nowrap; }
+
+/* ---------- floating assistant ---------- */
+#ai-fab { position: fixed; right: 24px; bottom: 24px; z-index: 40; width: 54px; height: 54px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--accent); color: var(--accent-ink); box-shadow: 0 8px 24px -6px rgba(15, 40, 38, .35), 0 2px 6px rgba(15, 40, 38, .15);
+  display: grid; place-items: center; transition: transform .15s var(--ease); }
+#ai-fab:hover { transform: scale(1.06); }
+#ai-fab .i { width: 24px; height: 24px; }
+#ai-fab[hidden] { display: none; }
+#ai-fab.busy .i { animation: spin 1.6s linear infinite; }
+#ai-fab.unread::after { content: ''; position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 50%; background: #dc2626; border: 2px solid var(--panel); }
+#ai-panel { position: fixed; right: 24px; bottom: 90px; z-index: 40; width: min(420px, calc(100vw - 32px)); height: min(640px, calc(100vh - 120px));
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--panel);
+  border: 1px solid var(--line); box-shadow: var(--shadow-hover), 0 20px 50px -20px rgba(0, 0, 0, .35); }
+#ai-panel[hidden] { display: none; }
+.ai-panel-head { display: flex; align-items: center; gap: 6px; }
+.ai-panel-head strong { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.ai-panel-head strong .i { width: 16px; height: 16px; color: var(--accent); }
+.ai-seeing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.ai-panel-head .grow { flex: 1; }
+#ai-panel .chat-log { max-height: none; flex: 1; min-height: 0; }
+#ai-panel .msg .bubble { max-width: 88%; font-size: 13.5px; }
+#ai-panel .chat-form { padding-top: 10px; }
+#ai-panel .chat-form textarea { min-height: 52px; }
+#ai-panel-provider { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.msg-page { display: flex; align-items: center; gap: 4px; font-size: 11.5px; opacity: .85; margin-bottom: 4px; }
+.msg-page .i { width: 12px; height: 12px; }
+@media (max-width: 600px) { #ai-panel { right: 16px; left: 16px; width: auto; bottom: 84px; } #ai-fab { right: 16px; bottom: 16px; } }

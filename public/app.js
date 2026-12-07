@@ -2080,7 +2080,7 @@ function chatMessagesHtml(chat) {
   const out = [];
   for (const m of chat.messages) {
     if (m.role === 'user') {
-      out.push(`<div class="msg user"><div class="bubble">${mdLite(m.content.replace(/\n\n\[Attached: .*\]$/s, ''))}${m.meta?.attachments ? `<div class="msg-att">${icon('link')}${m.meta.attachments.map(esc).join(', ')}</div>` : ''}</div></div>`);
+      out.push(`<div class="msg user"><div class="bubble">${m.page ? `<div class="msg-page">${icon('eye')}${esc(m.page.title)}</div>` : ''}${mdLite(m.content.replace(/\n\n\[Attached: .*\]$/s, ''))}${m.meta?.attachments ? `<div class="msg-att">${icon('link')}${m.meta.attachments.map(esc).join(', ')}</div>` : ''}</div></div>`);
     } else if (m.role === 'assistant') {
       if (m.content?.trim()) out.push(`<div class="msg ai"><div class="bubble">${mdLite(m.content.trim())}</div></div>`);
     } else if (m.role === 'tool' && m.meta) {
@@ -2208,6 +2208,179 @@ document.addEventListener('click', async (e) => {
   else if (el.dataset.removeAtt) { pendingAttachments.splice(Number(el.dataset.removeAtt), 1); renderAttachments(); }
   else if (el.dataset.stopChat) { await api(`/ai/chats/${el.dataset.stopChat}/stop`, { method: 'POST' }).catch(() => {}); }
 });
+
+// ---------- floating assistant (every page) ----------
+// A bubble in the bottom-right corner opens a small chat. Each message carries a snapshot of
+// the page you are on, so "this video" or "these numbers" mean what you are looking at.
+
+const WRITE_TOOLS = new Set(['create_video', 'update_video', 'save_brief', 'answer_strategy_questions', 'add_checklist_item',
+  'create_style', 'update_style', 'set_style_preview', 'add_promo_task', 'set_promo_task', 'log_numbers']);
+const BUBBLE_KEY = 'cutlist.bubbleChat';
+let bubbleChat = null;
+let bubblePoll = null;
+let bubbleAtts = [];
+let bubbleSeen = 0; // messages already on screen when the last send went out
+
+// What the current page shows: its text, plus the values typed into its fields (innerText leaves those out).
+function pageSnapshot() {
+  const title = (view.querySelector('h1')?.textContent || document.title).replace(/\s+/g, ' ').trim();
+  const fields = [];
+  view.querySelectorAll('input, textarea, select').forEach((el) => {
+    if (['hidden', 'file', 'password', 'color'].includes(el.type) || el.closest('.filters')) return;
+    const value = el.type === 'checkbox' ? (el.checked ? 'yes' : '') : el.tagName === 'SELECT' ? el.selectedOptions[0]?.textContent : el.value;
+    if (!value || !String(value).trim()) return;
+    const label = el.getAttribute('aria-label') || el.closest('label')?.querySelector('span')?.textContent
+      || el.closest('label')?.firstChild?.textContent || el.placeholder || el.name || '';
+    const where = el.closest('[data-period]')?.dataset.period;
+    fields.push(`${where ? `[${where}] ` : ''}${label.replace(/\s+/g, ' ').trim()}: ${String(value).trim()}`);
+  });
+  const text = view.innerText.replace(/\n{3,}/g, '\n\n').trim();
+  return { url: location.hash.split('?')[0] || '#/dashboard', title, text: (fields.length ? `${text}\n\nField values:\n${fields.join('\n')}` : text).slice(0, 20000) };
+}
+
+document.body.insertAdjacentHTML('beforeend', `
+  <button id="ai-fab" type="button" aria-label="Open the assistant" title="Assistant">${icon('sparkles')}</button>
+  <aside id="ai-panel" hidden aria-label="Assistant">
+    <header class="ai-panel-head">
+      <strong>${icon('sparkles')}Assistant</strong>
+      <span class="ai-seeing muted small" id="ai-seeing"></span>
+      <span class="grow"></span>
+      <button type="button" class="icon-action" data-bubble-new title="New chat" aria-label="New chat">${icon('plus')}</button>
+      <a class="icon-action" id="ai-open-full" href="#/assistant" title="Open on the Assistant page" aria-label="Open full page">${icon('arrowRight')}</a>
+      <button type="button" class="icon-action" data-bubble-close title="Close" aria-label="Close">${icon('x')}</button>
+    </header>
+    <div class="chat-log" id="ai-panel-log"></div>
+    <form class="chat-form" id="ai-panel-form">
+      <div class="chat-atts" id="ai-panel-atts"></div>
+      <textarea name="text" rows="2" placeholder="Ask about this page…  (⌘↩ to send)" required></textarea>
+      <div class="chat-bar">
+        <label class="btn ghost sm attach">${icon('upload')}<input type="file" id="ai-panel-file" multiple hidden accept="video/*,image/*,.md,.txt,.srt,.vtt,.json" /></label>
+        <span class="muted small" id="ai-panel-provider"></span>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost sm" data-bubble-stop hidden>Stop</button>
+        <button class="btn primary sm">${icon('arrowRight')}Send</button>
+      </div>
+    </form>
+  </aside>`);
+const fab = $('#ai-fab');
+const panel = $('#ai-panel');
+const panelForm = $('#ai-panel-form');
+
+function syncFab() {
+  const onAssistant = location.hash.startsWith('#/assistant');
+  fab.hidden = onAssistant;
+  if (onAssistant) panel.hidden = true;
+  $('#ai-seeing').textContent = panel.hidden ? '' : `· sees “${pageSnapshot().title}”`;
+}
+window.addEventListener('hashchange', () => setTimeout(syncFab, 300));
+
+function renderBubbleAtts() {
+  $('#ai-panel-atts').innerHTML = bubbleAtts.map((a, i) => `<span class="chip att-chip">${a.uploading ? icon('loader', 'spin') : icon('file')}${esc(a.name)}
+    <button type="button" data-bubble-remove-att="${i}" aria-label="Remove">${icon('x')}</button></span>`).join('');
+}
+
+function renderBubble() {
+  const log = $('#ai-panel-log');
+  const running = !!bubbleChat?.running;
+  log.innerHTML = bubbleChat?.messages.length || running
+    ? chatMessagesHtml(bubbleChat)
+    : `<div class="assist-intro"><p class="muted small">It can see this page. Try:</p>
+        ${['What should I do next here?', 'Summarise this page in three lines.', 'Fill in what is missing on this page.'].map((x) => `<button class="example" data-bubble-example="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+  log.scrollTop = log.scrollHeight;
+  panelForm.querySelector('[data-bubble-stop]').hidden = !running;
+  panelForm.querySelector('button.primary').disabled = running;
+  fab.classList.toggle('busy', running);
+  const p = AI_PROVIDERS.find((x) => x.id === bubbleChat?.provider_id) || AI_PROVIDERS.find((x) => x.is_default) || AI_PROVIDERS[0];
+  $('#ai-panel-provider').textContent = p ? `${p.name} · ${p.model}` : '';
+  $('#ai-open-full').href = bubbleChat ? `#/assistant/${bubbleChat.id}` : '#/assistant';
+}
+
+async function openBubble() {
+  panel.hidden = false;
+  syncFab();
+  const providers = await api('/ai/providers').catch(() => []);
+  AI_PROVIDERS = providers;
+  if (!providers.length) {
+    $('#ai-panel-log').innerHTML = `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>Add an AI provider in Settings first.</p><a class="btn primary sm" href="#/settings">Open Settings</a></div>`;
+    $('#ai-panel-provider').textContent = '';
+    return;
+  }
+  const id = localStorage.getItem(BUBBLE_KEY);
+  bubbleChat = id ? await api(`/ai/chats/${id}`).catch(() => null) : null;
+  if (!bubbleChat) localStorage.removeItem(BUBBLE_KEY);
+  renderBubble();
+  if (bubbleChat?.running) pollBubble();
+  panelForm.text.focus();
+}
+
+function pollBubble() {
+  clearTimeout(bubblePoll);
+  bubblePoll = setTimeout(async () => {
+    if (!bubbleChat) return;
+    try {
+      bubbleChat = await api(`/ai/chats/${bubbleChat.id}`);
+      if (!panel.hidden) renderBubble();
+      if (bubbleChat.running) return pollBubble();
+      fab.classList.remove('busy');
+      // Show what the assistant changed: redraw the page under the panel.
+      const changed = bubbleChat.messages.slice(bubbleSeen).some((m) => m.role === 'tool' && m.meta && !m.meta.error && WRITE_TOOLS.has(m.meta.tool));
+      if (changed) { flushSaves(); await router(); }
+      refreshDueBadge();
+      if (panel.hidden) fab.classList.add('unread');
+    } catch { pollBubble(); }
+  }, 1200);
+}
+
+panelForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (bubbleAtts.some((a) => a.uploading)) { toast('Wait for the upload to finish', 'err'); return; }
+  const text = panelForm.text.value.trim();
+  if (!text) return;
+  try {
+    if (!bubbleChat) {
+      bubbleChat = await api('/ai/chats', { method: 'POST', body: {} });
+      localStorage.setItem(BUBBLE_KEY, bubbleChat.id);
+    }
+    bubbleSeen = bubbleChat.messages.length;
+    bubbleChat = await api(`/ai/chats/${bubbleChat.id}/messages`, { method: 'POST', body: { text, context: pageSnapshot(), attachments: bubbleAtts.map((a) => a.path) } });
+    panelForm.text.value = '';
+    bubbleAtts = [];
+    renderBubbleAtts();
+    renderBubble();
+    pollBubble();
+  } catch (err) { toast(err.message, 'err'); }
+});
+panelForm.text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); panelForm.requestSubmit(); } });
+
+$('#ai-panel-file').addEventListener('change', async (e) => {
+  for (const file of [...e.target.files]) {
+    const entry = { name: file.name, uploading: true };
+    bubbleAtts.push(entry);
+    renderBubbleAtts();
+    try {
+      const res = await fetch(`/api/ai/uploads?name=${encodeURIComponent(file.name)}`, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Upload failed');
+      Object.assign(entry, { uploading: false, path: data.path });
+    } catch (err) { bubbleAtts = bubbleAtts.filter((a) => a !== entry); toast(err.message, 'err'); }
+    renderBubbleAtts();
+  }
+  e.target.value = '';
+});
+
+fab.addEventListener('click', () => { fab.classList.remove('unread'); panel.hidden ? openBubble() : (panel.hidden = true); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden && !document.querySelector('dialog[open]')) panel.hidden = true; });
+panel.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-bubble-new],[data-bubble-close],[data-bubble-stop],[data-bubble-example],[data-bubble-remove-att]');
+  if (!el) return;
+  const d = el.dataset;
+  if ('bubbleClose' in d) panel.hidden = true;
+  else if ('bubbleNew' in d) { localStorage.removeItem(BUBBLE_KEY); bubbleChat = null; renderBubble(); panelForm.text.focus(); }
+  else if ('bubbleStop' in d && bubbleChat) await api(`/ai/chats/${bubbleChat.id}/stop`, { method: 'POST' }).catch(() => {});
+  else if (d.bubbleExample) { panelForm.text.value = d.bubbleExample; panelForm.text.focus(); }
+  else if (d.bubbleRemoveAtt) { bubbleAtts.splice(Number(d.bubbleRemoveAtt), 1); renderBubbleAtts(); }
+});
+syncFab();
 
 router();
 setInterval(refreshDueBadge, 5 * 60 * 1000);
