@@ -2,19 +2,19 @@
 import { db } from './db.js';
 import { getSettings, isShort, localToday } from './schedule.js';
 
-export const METRIC_FIELDS = ['views', 'ctr', 'avd', 'subs', 'comments', 'likes'];
-export const INT_FIELDS = ['views', 'subs', 'comments', 'likes'];   // integers
-export const DEC_FIELDS = ['ctr', 'avd'];                            // decimals
+export const METRIC_FIELDS = ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes'];
+export const INT_FIELDS = ['views', 'impressions', 'subs', 'comments', 'likes'];   // integers
+export const DEC_FIELDS = ['ctr', 'avd', 'apv'];                                    // decimals
 export const STD_PERIODS = ['48h', '30d'];
 export const PERIOD_LABELS = { '48h': '48 hours after publishing', '30d': '30 days after publishing' };
 
-const RANGES = { views: [0, 1e9], subs: [0, 1e7], comments: [0, 1e7], likes: [0, 1e7], ctr: [0, 100], avd: [0, 1440] };
+const RANGES = { views: [0, 1e9], impressions: [0, 1e10], apv: [0, 1000], subs: [0, 1e7], comments: [0, 1e7], likes: [0, 1e7], ctr: [0, 100], avd: [0, 1440] };
 const KINDS = ['long', 'short', 'all'];
 const PERIOD_RE = /^[a-z0-9][a-z0-9 ._+-]{0,19}$/;
 // A checkpoint labelled 48 or 30 ticks the matching checklist item, the way shorts.js ticks the link item.
 const TICKS = [['48', /48\s*hours?/i], ['30', /30\s*days?/i]];
 // views and counts read as integers, rates to 1dp, watch time to 2dp
-const PRECISION = { views: 0, ctr: 1, avd: 2, subs_per_1k: 1, comments_per_1k: 1 };
+const PRECISION = { views: 0, impressions: 0, ctr: 1, avd: 2, apv: 1, subs_per_1k: 1, comments_per_1k: 1 };
 
 const bad = (message) => { const err = new Error(message); err.status = 400; return err; };
 const round = (x, dp) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(dp)) : null);
@@ -67,7 +67,7 @@ export function parseMetrics(body) {
 const metricRow = db.prepare('SELECT * FROM video_metrics WHERE video_id = ? AND period = ?');
 
 const metricsRows = db.prepare(`
-  SELECT id, period, views, ctr, avd, subs, comments, likes, note, noted_at
+  SELECT id, period, ${METRIC_FIELDS.join(', ')}, note, noted_at
   FROM video_metrics WHERE video_id = ?
   ORDER BY CASE period WHEN '48h' THEN 0 WHEN '30d' THEN 1 ELSE 2 END, created_at, id
 `);
@@ -156,6 +156,8 @@ export function resultStats(rows) {
     views: stat(value('views'), 'views'),
     ctr: stat(value('ctr'), 'ctr'),
     avd: stat(value('avd'), 'avd'),
+    impressions: stat(value('impressions'), 'impressions'),
+    apv: stat(value('apv'), 'apv'),
     subs_per_1k: stat(per1k('subs'), 'subs_per_1k'),
     comments_per_1k: stat(per1k('comments'), 'comments_per_1k'),
   };
@@ -180,7 +182,7 @@ export function analytics({ period = 'best', days = 0, kind = 'long' } = {}) {
 
   const rows = db.prepare(`
     SELECT v.id, v.slug, v.title, v.status, v.publish_date, v.strategy_id, s.name AS strategy, s.goal AS strategy_goal,
-           m.period, m.views, m.ctr, m.avd, m.subs, m.comments
+           m.period, m.views, m.impressions, m.ctr, m.avd, m.apv, m.subs, m.comments
     FROM videos v JOIN video_metrics m ON m.video_id = v.id
     LEFT JOIN strategies s ON s.id = v.strategy_id
     WHERE ${wanted ? 'm.period = ?' : `m.period IN (${placeholders(STD_PERIODS.length)})`}

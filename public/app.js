@@ -66,7 +66,8 @@ let TEMPLATES = [];
 let STRATEGIES = [];
 let SETTINGS = {};
 async function loadLookups() {
-  [STATUSES, TAGS, STYLES, SETTINGS, STRATEGIES] = await Promise.all([api('/statuses'), api('/tags'), api('/styles'), api('/settings'), api('/strategies')]);
+  [STATUSES, TAGS, STYLES, SETTINGS, STRATEGIES, PROMO] = await Promise.all([api('/statuses'), api('/tags'), api('/styles'), api('/settings'), api('/strategies'), api('/promo-settings')]);
+  refreshDueBadge();
 }
 
 // ---------- router ----------
@@ -78,6 +79,7 @@ const routes = {
   settings: renderSettings,
   calendar: renderCalendar,
   analytics: renderAnalytics,
+  growth: renderGrowth,
 };
 
 let lastPath = null;
@@ -112,7 +114,7 @@ hydrateIcons();
 // ---------- dashboard ----------
 
 async function renderDashboard() {
-  const d = await api('/dashboard');
+  const [d, due] = await Promise.all([api('/dashboard'), api('/due')]);
   const inProgress = ['Scripting', 'Filming', 'Editing'].reduce((n, s) => n + (d.byStatus[s] || 0), 0);
   const maxTag = Math.max(1, ...d.byTag.map((t) => t.count));
   const maxStyle = Math.max(1, ...d.byStyle.map((s) => s.count));
@@ -131,6 +133,8 @@ async function renderDashboard() {
       <div class="stat"><span class="stat-ic s-edit">${icon('brief')}</span><span>Need a brief</span><strong>${d.needsBrief}</strong></div>
       <a class="stat" href="#/videos?results=open"><span class="stat-ic s-script">${icon('chart')}</span><span>Waiting for numbers</span><strong>${waiting.length}</strong></a>
     </section>
+
+    ${dueCard(due.items)}
 
     ${scheduleCard(d.schedule)}
 
@@ -372,6 +376,7 @@ async function loadVideoList(params) {
 
 async function renderVideoDetail(id) {
   const v = await api(`/videos/${encodeURIComponent(decodeURIComponent(id))}`);
+  const advice = await adviceCard(v);
   // Show the current slug in the address bar, e.g. after a rename or when opened by id
   if (v.slug && id !== v.slug) {
     history.replaceState(null, '', videoHref(v));
@@ -416,6 +421,10 @@ async function renderVideoDetail(id) {
       ${briefCard(v)}
       ${checklistCard(v)}
     </div>
+
+    ${advice}
+
+    ${promoCard(v)}
 
     ${v.is_short ? '' : shortsCard(v)}
 
@@ -471,8 +480,8 @@ function shortsCard(v) {
 // ---------- results ----------
 
 // Mirrors metrics.js: the browser cannot import that module (it opens the SQLite file).
-const METRIC_FIELDS = ['views', 'ctr', 'avd', 'subs', 'comments', 'likes'];
-const METRIC_LABELS = { views: 'Views', ctr: 'CTR %', avd: 'Avg. view (min)', subs: 'Subs', comments: 'Comments', likes: 'Likes' };
+const METRIC_FIELDS = ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes'];
+const METRIC_LABELS = { views: 'Views', impressions: 'Impressions', ctr: 'CTR %', avd: 'Avg. view (min)', apv: 'Avg. % viewed', subs: 'Subs', comments: 'Comments', likes: 'Likes' };
 const STD_PERIODS = ['48h', '30d'];
 const PERIOD_LABELS = { '48h': '48 hours after publishing', '30d': '30 days after publishing' };
 const PERIOD_RE = /^[a-z0-9][a-z0-9 ._+-]{0,19}$/;
@@ -814,6 +823,7 @@ function bindVideoDetail(v) {
     } catch (err) { toast(err.message, 'err'); cb.checked = !cb.checked; }
   }));
   bindResults(v);
+  bindPromo(v);
 }
 
 async function updateVideo(v, changes) {
@@ -1125,8 +1135,8 @@ function analyticsEmpty(a, kind, days, period) {
 // ---------- settings ----------
 
 async function renderSettings() {
-  let goal;
-  [TEMPLATES, goal] = await Promise.all([api('/checklist-templates'), api('/settings')]);
+  let goal, promo;
+  [TEMPLATES, goal, promo] = await Promise.all([api('/checklist-templates'), api('/settings'), api('/promo-settings')]);
   const appliesText = (t) => t.applies_to === 'all' ? 'All videos'
     : `${t.applies_to === 'with_tag' ? 'Only videos tagged' : 'Videos not tagged'} ${t.tag_name ? tagChip({ name: t.tag_name, color: t.tag_color }) : '<span class="warn">(tag deleted)</span>'}`;
   view.innerHTML = `
@@ -1148,6 +1158,8 @@ async function renderSettings() {
       </form>
       <p class="muted small-note goal-note">The Calendar checks each week against this, and the Dashboard warns when the next two weeks fall short. "Shorts per video" is how many Shorts you aim to cut from each full-length video.</p>
     </section>
+
+    ${promoSettingsCard(promo)}
 
     <section class="card">
       <h2>${icon('tag')}Tags</h2>
@@ -1235,6 +1247,8 @@ async function renderSettings() {
       router();
     } catch (err) { toast(err.message, 'err'); }
   });
+
+  bindPromoSettings();
 
   $('#tag-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1670,4 +1684,236 @@ document.addEventListener('mouseout', (e) => {
 document.querySelectorAll('dialog').forEach((dlg) =>
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }));
 
+// ---------- growth: promotion, reminders and reach ----------
+
+const KIND_ICON = { promo: 'megaphone', shorts: 'scissors', publish: 'upload', results: 'chart' };
+const LEVEL_LABEL = { fix: 'Fix', tip: 'Tip', good: 'Working' };
+let PROMO = { platforms: [], all_platforms: {} };
+
+const platformChip = (key, name) => key ? `<span class="plat plat-${esc(key)}">${esc(name || key)}</span>` : '';
+const dueLabel = (iso) => {
+  const n = daysFromToday(iso);
+  return `<span class="pub-date ${n < 0 ? 'late' : n === 0 ? 'today' : ''}" title="${esc(fmtDate(iso))}">${n < 0 ? `${-n}d late` : esc(relDay(iso))}</span>`;
+};
+
+// One thing to do: what, for which video, when; promotion posts can be ticked off right here.
+function dueRow(i, { showVideo = true } = {}) {
+  return `<li class="due-row ${i.overdue ? 'is-late' : ''}">
+    ${dueLabel(i.due)}
+    <span class="due-ic">${icon(KIND_ICON[i.kind] || 'zap')}</span>
+    <span class="due-main">
+      <span class="due-text">${platformChip(i.platform, i.platform_name)}${esc(i.text)}</span>
+      ${showVideo ? `<a class="due-video" href="${videoHref({ slug: i.slug, id: i.video_id })}">${i.is_short ? '<span class="short-badge">S</span>' : ''}${esc(i.video_title)}</a>` : ''}
+    </span>
+    ${i.task_id
+      ? `<span class="due-actions">
+          <button class="btn primary sm" data-promo-state="${i.task_id}" data-state="done">${icon('check')}Done</button>
+          <button class="btn ghost sm" data-promo-state="${i.task_id}" data-state="skipped" title="Not doing this one">Skip</button></span>`
+      : `<a class="btn ghost sm" href="${videoHref({ slug: i.slug, id: i.video_id })}">Open</a>`}
+  </li>`;
+}
+
+function dueCard(items, { title = 'Due now', more = true } = {}) {
+  if (!items.length) return '';
+  return `<section class="card due-card">
+    <div class="card-head"><h2>${icon('bell')}${esc(title)} <span class="count">${items.length}</span></h2>
+      ${more ? `<a href="#/growth">Growth ${icon('arrowRight')}</a>` : ''}</div>
+    <ul class="due-list">${items.slice(0, more ? 8 : 100).map((i) => dueRow(i)).join('')}</ul>
+    ${more && items.length > 8 ? `<p class="muted small">+${items.length - 8} more on the <a href="#/growth">Growth</a> page</p>` : ''}
+  </section>`;
+}
+
+// The sidebar badge: how many things are due today or late.
+async function refreshDueBadge() {
+  try {
+    const { items } = await api('/due');
+    const el = $('#due-badge');
+    if (el) { el.textContent = items.length; el.hidden = !items.length; }
+  } catch { /* the badge is a nicety */ }
+}
+
+const metricPill = (label, value, cls = '') => value == null || value === '—' ? '' : `<span class="mpill ${cls}"><small>${esc(label)}</small>${esc(value)}</span>`;
+const levelClass = (v, low, good, higherIsBetter = true) => v == null || low == null ? ''
+  : higherIsBetter ? (v < low ? 'bad' : good != null && v >= good ? 'good' : '') : '';
+
+function adviceList(advice) {
+  if (!advice.length) return '<p class="muted">Nothing to fix right now.</p>';
+  return `<ul class="advice">${advice.map((a) => `<li class="adv-${a.level}">
+    <span class="adv-tag">${esc(LEVEL_LABEL[a.level])} · ${esc(a.area)}</span><span>${esc(a.text)}</span></li>`).join('')}</ul>`;
+}
+
+function perfCard(p, bench) {
+  const b = bench[p.is_short ? 'short' : 'long'];
+  const m = p.metrics;
+  const verdictCls = { 'On track': 'ok', 'Needs work': 'warn', 'No numbers': 'warn', 'Too early': '' }[p.verdict] || '';
+  return `<article class="perf">
+    <div class="perf-head">
+      <a class="title-link" href="${videoHref(p)}">${p.is_short ? '<span class="short-badge">S</span>' : ''}${esc(p.title)}</a>
+      <span class="badge ${verdictCls}">${esc(p.verdict)}</span>
+    </div>
+    <div class="muted small">Published ${p.publish_date ? esc(fmtDate(p.publish_date)) : '—'} · ${p.days_live} day${p.days_live === 1 ? '' : 's'} live
+      ${m ? ` · numbers from the ${esc(m.period)} checkpoint` : ''}</div>
+    ${m ? `<div class="mpills">
+      ${metricPill('Views', num(m.views))}
+      ${p.vs_median != null ? metricPill('vs usual', `${num(p.vs_median, 1)}×`, p.vs_median >= 1.2 ? 'good' : p.vs_median <= 0.6 ? 'bad' : '') : ''}
+      ${metricPill('Impressions', num(m.impressions))}
+      ${p.is_short ? '' : metricPill('CTR', m.ctr != null ? `${num(m.ctr, 1)}%` : null, levelClass(m.ctr, b.ctrLow, b.ctrGood))}
+      ${metricPill('% viewed', m.apv != null ? `${num(m.apv)}%` : null, levelClass(m.apv, b.apvLow, b.apvGood))}
+      ${metricPill('Avg. view', m.avd != null ? `${num(m.avd, 2)} min` : null)}
+      ${metricPill('Subs', num(m.subs))}
+      ${metricPill('Likes', num(m.likes))}
+    </div>` : ''}
+    <div class="perf-meta">
+      ${p.is_short ? '' : `<span class="prep ${p.shorts.have >= p.shorts.want ? 'ok' : 'warn'}">${icon('scissors')}${p.shorts.have}/${p.shorts.want} Shorts</span>`}
+      ${p.promo.total ? `<span class="prep ${p.promo.overdue ? 'warn' : p.promo.done === p.promo.total ? 'ok' : ''}">${icon('megaphone')}${p.promo.done}/${p.promo.total} posts${p.promo.overdue ? ` · ${p.promo.overdue} late` : ''}</span>` : ''}
+    </div>
+    ${adviceList(p.advice)}
+  </article>`;
+}
+
+async function renderGrowth() {
+  const [due, soon, g] = await Promise.all([api('/due'), api('/due?days=14'), api('/growth')]);
+  const later = soon.items.filter((i) => i.due > due.today);
+  const kinds = (k) => g.videos.filter((v) => v.is_short === k);
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Growth</h1><p class="sub">What to post where, when to cut Shorts, and what would widen each video's reach.</p></div>
+      <button class="btn ghost" data-check-reminders>${icon('bell')}Remind me now</button>
+    </header>
+    ${due.items.length ? dueCard(due.items, { title: 'Due today or late', more: false })
+      : `<section class="card"><p class="sched-ok">${icon('checkCircle')} Nothing due today. Next up is below.</p></section>`}
+    ${later.length ? `<section class="card"><div class="card-head"><h2>${icon('calendar')}Next 14 days <span class="count">${later.length}</span></h2></div>
+      <ul class="due-list">${later.map((i) => dueRow(i)).join('')}</ul></section>` : ''}
+    <section class="card">
+      <div class="card-head"><h2>${icon('trending')}How each video is doing</h2><a href="#/analytics">Analytics ${icon('arrowRight')}</a></div>
+      <p class="muted small-note">From the numbers in each video's Results. Impressions, CTR and % viewed come from YouTube Studio; with them the advice can tell a thumbnail problem from a hook or reach problem. Comparisons with your usual views start once three videos of a kind are logged.</p>
+      ${g.videos.length ? `
+        ${kinds(false).length ? `<h3 class="perf-group">Videos</h3><div class="perf-grid">${kinds(false).map((p) => perfCard(p, g.bench)).join('')}</div>` : ''}
+        ${kinds(true).length ? `<h3 class="perf-group">Shorts</h3><div class="perf-grid">${kinds(true).map((p) => perfCard(p, g.bench)).join('')}</div>` : ''}`
+        : '<p class="muted">Nothing published yet.</p>'}
+    </section>`;
+}
+
+// ---------- promotion on a video's page ----------
+
+function promoCard(v) {
+  const tasks = v.promo || [];
+  const p = v.promo_progress || { total: 0, done: 0 };
+  const waiting = v.status === 'Idea' || !v.publish_date;
+  const opts = Object.entries(PROMO.all_platforms).map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('');
+  return `<section class="card promo-card">
+    <div class="card-head">
+      <h2>${icon('megaphone')}Promotion ${p.total ? `<span class="count">${p.done}/${p.total}</span>` : ''}</h2>
+      <a class="muted small" href="#/settings">Platforms</a>
+    </div>
+    ${waiting && !tasks.length ? `<p class="muted">The posting plan appears once this video is past Idea and has a publish date. Each post is dated from the publish day, and you get a reminder when it is due.</p>` : ''}
+    ${tasks.length ? `<ul class="promo-list">${tasks.map((t) => `
+      <li class="promo-item state-${esc(t.state)}">
+        <input type="checkbox" data-promo-toggle="${t.id}" ${t.state === 'done' ? 'checked' : ''} ${t.state === 'skipped' ? 'disabled' : ''} aria-label="Done" />
+        <span class="promo-when">${t.due ? (t.state === 'open' ? dueLabel(t.due) : `<span class="pub-date">${esc(fmtDate(t.due, { day: 'numeric', month: 'short' }))}</span>`) : '<span class="muted">no date</span>'}</span>
+        <span class="promo-text">${platformChip(t.platform, t.platform_name)}${esc(t.text)}
+          ${t.state === 'skipped' ? '<span class="muted small">(skipped)</span>' : ''}
+          ${t.post_url ? `<a class="small" href="${esc(t.post_url)}" target="_blank" rel="noopener">${icon('link')}post</a>` : ''}</span>
+        <span class="promo-actions">
+          ${t.state === 'done' ? `<button class="icon-action" data-promo-link="${t.id}" title="Save the link to the post" aria-label="Save link">${icon('link')}</button>` : ''}
+          ${t.state === 'skipped'
+            ? `<button class="btn ghost sm" data-promo-state="${t.id}" data-state="open">Undo</button>`
+            : `<button class="icon-action danger" data-promo-delete="${t.id}" title="${t.plan_key ? 'Skip' : 'Remove'}" aria-label="Remove">${icon('x')}</button>`}
+        </span>
+      </li>`).join('')}</ul>` : ''}
+    <form class="promo-add" data-promo-add="${v.id}">
+      <select name="platform" aria-label="Platform"><option value="">Any platform</option>${opts}</select>
+      <input name="text" placeholder="Add a post, e.g. Share in r/LocalLLaMA" maxlength="300" required autocomplete="off" />
+      <input type="date" name="due_date" aria-label="Due date" />
+      <button class="btn ghost sm">${icon('plus')}Add</button>
+    </form>
+  </section>`;
+}
+
+async function adviceCard(v) {
+  if (v.status !== 'Published') return '';
+  const a = await api(`/videos/${v.id}/advice`);
+  if (!a) return '';
+  return `<section class="card">
+    <div class="card-head"><h2>${icon('trending')}How to widen its reach</h2><span class="badge ${a.verdict === 'On track' ? 'ok' : a.verdict === 'Too early' ? '' : 'warn'}">${esc(a.verdict)}</span></div>
+    ${adviceList(a.advice)}
+  </section>`;
+}
+
+function bindPromo(v) {
+  view.querySelectorAll('[data-promo-toggle]').forEach((cb) => cb.addEventListener('change', async () => {
+    try { await api(`/promo/${cb.dataset.promoToggle}`, { method: 'PATCH', body: { state: cb.checked ? 'done' : 'open' } }); router(); }
+    catch (err) { toast(err.message, 'err'); cb.checked = !cb.checked; }
+  }));
+  view.querySelector('[data-promo-add]')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.target));
+    try { await api(`/videos/${v.id}/promo`, { method: 'POST', body }); toast('Post added'); router(); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+// ---------- promotion settings ----------
+
+function promoSettingsCard(s) {
+  return `<section class="card">
+    <h2>${icon('bell')}Promotion & reminders</h2>
+    <form id="promo-settings-form" class="promo-settings">
+      <fieldset><legend>Platforms you post on</legend>
+        <div class="plat-picks">${Object.entries(s.all_platforms).map(([k, n]) => `
+          <label class="inline-check"><input type="checkbox" name="platforms" value="${esc(k)}" ${s.platforms.includes(k) ? 'checked' : ''} /> ${esc(n)}</label>`).join('')}</div>
+      </fieldset>
+      <div class="goal-form">
+        <label class="inline-check"><input type="checkbox" name="notify_enabled" ${s.notify_enabled ? 'checked' : ''} /> Show Mac notifications</label>
+        <label>From <select name="notify_hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === s.notify_hour ? 'selected' : ''}>${pad(h)}:00</option>`).join('')}</select></label>
+        <button class="btn primary">Save</button>
+        <button type="button" class="btn ghost" data-test-notify>Send a test</button>
+      </div>
+    </form>
+    <p class="muted small-note goal-note">Each video past Idea with a publish date gets a posting plan dated from its publish day. While Cutlist is running it checks every five minutes and, from the hour above, shows one notification a day for anything due: posts, Shorts to cut, videos to publish and numbers to log. Switching a platform off removes its posts that are not done yet.</p>
+  </section>`;
+}
+
+function bindPromoSettings() {
+  $('#promo-settings-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/promo-settings', { method: 'PUT', body: { platforms: fd.getAll('platforms'), notify_enabled: fd.has('notify_enabled'), notify_hour: Number(fd.get('notify_hour')) } });
+      toast('Promotion settings saved');
+      router();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+// Promotion actions that can appear on any page.
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-promo-state],[data-promo-delete],[data-promo-link],[data-test-notify],[data-check-reminders]');
+  if (!el) return;
+  const d = el.dataset;
+  try {
+    if (d.promoState) {
+      await api(`/promo/${d.promoState}`, { method: 'PATCH', body: { state: d.state } });
+      toast(d.state === 'done' ? 'Nice, ticked off' : d.state === 'skipped' ? 'Skipped' : 'Back on the list');
+      router();
+    } else if (d.promoDelete) {
+      await api(`/promo/${d.promoDelete}`, { method: 'DELETE' });
+      router();
+    } else if (d.promoLink) {
+      const url = prompt('Link to the post (so you can find it later):');
+      if (url === null) return;
+      await api(`/promo/${d.promoLink}`, { method: 'PATCH', body: { post_url: url } });
+      toast('Link saved');
+      router();
+    } else if ('testNotify' in d) {
+      const r = await api('/notify/test', { method: 'POST' });
+      toast(r.ok ? 'Sent. If nothing showed, allow notifications for Script Editor in System Settings.' : 'Notifications only work on a Mac', r.ok ? 'ok' : 'err');
+    } else if ('checkReminders' in d) {
+      const r = await api('/notify/check', { method: 'POST' });
+      toast(r.sent ? `Sent a reminder for ${r.sent} item${r.sent === 1 ? '' : 's'}` : 'Nothing new to remind you about today');
+    }
+  } catch (err) { toast(err.message, 'err'); }
+});
+
 router();
+setInterval(refreshDueBadge, 5 * 60 * 1000);

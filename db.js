@@ -354,3 +354,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_metrics_video ON video_metrics (video_id);
   CREATE INDEX IF NOT EXISTS idx_metrics_period ON video_metrics (period);
 `);
+
+// Migration: impressions and average percentage viewed, both straight from YouTube Studio.
+// They tell a thumbnail problem (low CTR) from a reach problem (few impressions) and a hook problem (low % viewed).
+{
+  const cols = db.prepare('PRAGMA table_info(video_metrics)').all().map((c) => c.name);
+  if (!cols.includes('impressions')) db.exec('ALTER TABLE video_metrics ADD COLUMN impressions INTEGER');
+  if (!cols.includes('apv')) db.exec('ALTER TABLE video_metrics ADD COLUMN apv REAL');
+}

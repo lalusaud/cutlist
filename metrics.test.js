@@ -411,8 +411,8 @@ test('every field the analytics page reads is there', () => {
 });
 
 test('the metric fields the UI builds inputs for are the ones stored', () => {
-  assert.deepEqual(METRIC_FIELDS, ['views', 'ctr', 'avd', 'subs', 'comments', 'likes']);
+  assert.deepEqual(METRIC_FIELDS, ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes']);
   const v = makeVideo();
-  const [m] = saveMetrics(v, '48h', { views: 1, ctr: 1, avd: 1, subs: 1, comments: 1, likes: 1 });
+  const [m] = saveMetrics(v, '48h', Object.fromEntries(METRIC_FIELDS.map((f) => [f, 1])));
   assert.deepEqual(METRIC_FIELDS.filter((f) => m[f] === 1), METRIC_FIELDS);
 });

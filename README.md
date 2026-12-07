@@ -9,7 +9,9 @@ Local app for planning and tracking the channel's video projects, from idea to p
 - **Shorts linking**: link a Short to the full-length video it promotes, and create Shorts straight from a video's page.
 - **Results**: a published video keeps snapshots of its YouTube numbers — views, CTR, average view duration, subscribers gained, comments, likes — at 48 hours and again at 30 days, plus a note for the strategy's own measure. Typing them in ticks the matching checklist item; clearing them unticks it.
 - **Analytics**: ranks strategies, styles and tags by the numbers logged for the videos that use them (medians, so one outlier can't carry an average), lists the best and worst videos, and lists the published ones whose numbers were never logged. Filter by checkpoint, by Shorts or long videos, and by how recently they went up.
-- **Settings**: posting goal, tags, strategies, checklist templates (by stage, optionally by tag), and styles. A style is a JSON theme file with a preview video, grouped as Videos or Shorts.
+- **Growth**: everything due today or late, and the next 14 days: posts for each platform, Shorts to cut, videos to publish and numbers to log. Below it, every published video with its latest numbers and plain advice on what holds its reach back (thumbnail, hook, reach, Shorts, promotion, search). A video's page has the same advice plus its **Promotion** plan: posts dated from the publish day that you tick off, skip, link to, or add to.
+- **Reminders**: while Cutlist runs it checks every five minutes and, from the hour set in Settings, shows one macOS notification a day for anything due. Set `CUTLIST_NO_REMINDERS=1` to turn the checker off (for a test copy, say).
+- **Settings**: platforms you post on, reminders, posting goal, tags, strategies, checklist templates (by stage, optionally by tag), and styles. A style is a JSON theme file with a preview video, grouped as Videos or Shorts.
 
 ## Measuring what you publish
 
@@ -36,3 +38,13 @@ Everything lives in `data/`:
 - `styles/media/`: style preview videos
 
 Back up the whole `data/` folder, ideally with the app stopped. Set `CUTLIST_DB` to keep the database somewhere else.
+
+## Start at login
+
+`~/Library/LaunchAgents/local.cutlist.plist` starts Cutlist when you log in and restarts it if it crashes, so reminders keep firing. Output goes to `data/cutlist.log`.
+
+```bash
+launchctl kickstart -k gui/$(id -u)/local.cutlist    # restart after changing the code
+launchctl bootout gui/$(id -u)/local.cutlist         # stop it until next login
+rm ~/Library/LaunchAgents/local.cutlist.plist        # then it won't start at login any more
+```

@@ -15,6 +15,9 @@ import { parseParentId, setParent, linkFields, shortsFor, videosNeedingShorts } 
 import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes } from './schedule.js';
 import { parseStrategies, setStrategies, strategyFields, scopeFor, registerStrategyRoutes } from './strategies.js';
 import { getMetrics, resultsCondition, videosNeedingResults, registerMetricsRoutes } from './metrics.js';
+import { syncPromo, getPromoTasks, promoProgress, registerPromotionRoutes } from './promotion.js';
+import { registerGrowthRoutes } from './growth.js';
+import { startReminders, checkReminders, showNotification } from './notify.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(root, 'public');
@@ -85,7 +88,7 @@ function hydrate(video) {
 function getVideo(id) {
   const v = db.prepare('SELECT * FROM videos WHERE id = ?').get(id);
   if (!v) throw new HttpError(404, 'Video not found');
-  return { ...hydrate(v), brief: getBrief(id), scope: scopeFor(v), checklist: getChecklist(id), shorts: shortsFor(id).map(hydrate), metrics: getMetrics(id) };
+  return { ...hydrate(v), brief: getBrief(id), scope: scopeFor(v), checklist: getChecklist(id), shorts: shortsFor(id).map(hydrate), metrics: getMetrics(id), promo: getPromoTasks(id), promo_progress: promoProgress(id) };
 }
 
 function validateVideo(body) {
@@ -209,6 +212,7 @@ route('POST', '/api/videos', async (req) => {
     setVideoStyles(r.lastInsertRowid, v.styleIds);
     syncChecklist(Number(r.lastInsertRowid));
     setParent(Number(r.lastInsertRowid), v.parent_id ?? null);
+    syncPromo(Number(r.lastInsertRowid));
     return Number(r.lastInsertRowid);
   });
   return [201, getVideo(id)];
@@ -227,6 +231,7 @@ route('PUT', '/api/videos/:id', async (req, { id }) => {
     setVideoStyles(Number(id), v.styleIds);
     syncChecklist(Number(id));
     setParent(Number(id), v.parent_id);
+    syncPromo(Number(id));
   });
   return getVideo(Number(id));
 });
@@ -277,6 +282,13 @@ registerPlanningRoutes({ route, HttpError, readJson, transaction, getVideo });
 registerStrategyRoutes({ route, HttpError, readJson, transaction, getVideo, syncChecklist });
 registerScheduleRoutes({ route, HttpError, readJson, getVideo, hydrate });
 registerMetricsRoutes({ route, HttpError, readJson, getVideo });
+registerPromotionRoutes({ route, HttpError, readJson, getVideo });
+registerGrowthRoutes({ route, getVideo });
+
+// Send a sample reminder, so you can check macOS shows them (System Settings → Notifications → Script Editor).
+route('POST', '/api/notify/test', async () => ({ ok: await showNotification('Reminders are working', 'You will see one of these when a post or a Short is due.') }));
+// Check for due items now instead of waiting for the next five-minute tick.
+route('POST', '/api/notify/check', () => ({ sent: checkReminders().length }));
 
 // ---------- styles ----------
 // Each style's theme is a JSON file in data/styles/, e.g. data/styles/neon-glitch.json:
@@ -495,4 +507,5 @@ createServer(async (req, res) => {
   }
 }).listen(PORT, HOST, () => {
   console.log(`Cutlist running at http://localhost:${PORT}`);
+  if (process.env.CUTLIST_NO_REMINDERS !== '1') startReminders();
 });
