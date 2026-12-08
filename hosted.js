@@ -5,7 +5,10 @@ import { timingSafeEqual } from 'node:crypto';
 import { extname } from 'node:path';
 import { withWorkspace, INTERNAL_KEY } from './db.js';
 import * as A from './accounts.js';
+import { setHostedClient } from './youtube.js';
 import { libraryStore, ensureLibrary, syncWorkspace } from './library.js';
+
+setHostedClient(A.youtubeClient);
 
 const PUBLIC_ORIGIN = new URL(A.PUBLIC_URL).origin;
 // Files anyone may load: the sign-in page and what it needs.

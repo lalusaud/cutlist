@@ -100,8 +100,21 @@ export const allowedEmails = () => { try { return JSON.parse(getSetting('allowed
 // Assistant messages per person per day. Starts as CUTLIST_AI_DAILY_MESSAGES (default 40).
 export const aiDaily = () => Number(getSetting('ai_daily_messages')) || Number(process.env.CUTLIST_AI_DAILY_MESSAGES) || 40;
 
+// The Google client that connects each workspace's YouTube channel. Admins set it in /admin;
+// until then it is the Google sign-in client from .env (GOOGLE_CLIENT_ID / _SECRET).
+export function youtubeClient() {
+  const id = getSetting('youtube_client_id') || '';
+  const secret = getSetting('youtube_client_secret') || '';
+  return id && secret ? { id, secret, from: 'admin' } : { id: GOOGLE.id, secret: GOOGLE.secret, from: GOOGLE.id ? 'env' : '' };
+}
+const youtubeSettings = () => {
+  const c = youtubeClient();
+  return { client_id: c.id, secret_hint: c.secret ? `…${c.secret.slice(-4)}` : '', from: c.from,
+    redirect_uri: `${PUBLIC_URL}/api/youtube/callback`, origin: PUBLIC_URL };
+};
+
 export function serverSettings() {
-  return { allowed_emails: allowedEmails(), ai_daily: aiDaily() };
+  return { allowed_emails: allowedEmails(), ai_daily: aiDaily(), youtube: youtubeSettings() };
 }
 export function saveServerSettings(body) {
   if ('allowed_emails' in body) {
@@ -114,6 +127,18 @@ export function saveServerSettings(body) {
     const n = Math.floor(Number(body.ai_daily));
     if (!(n >= 1 && n <= 10000)) throw bad('Daily messages must be between 1 and 10000');
     setSetting('ai_daily_messages', n);
+  }
+  if (body.youtube_reset) {
+    adb.prepare("DELETE FROM server_settings WHERE key IN ('youtube_client_id', 'youtube_client_secret')").run();
+  } else if ('youtube_client_id' in body) {
+    const id = String(body.youtube_client_id ?? '').trim();
+    if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(id)) throw bad('The client ID ends in .apps.googleusercontent.com');
+    // An empty secret keeps the saved one, when the client is the same.
+    const saved = getSetting('youtube_client_id') === id ? getSetting('youtube_client_secret') : '';
+    const secret = String(body.youtube_client_secret ?? '').trim() || saved;
+    if (!secret) throw bad('Paste the client secret too');
+    setSetting('youtube_client_id', id);
+    setSetting('youtube_client_secret', secret);
   }
   return serverSettings();
 }

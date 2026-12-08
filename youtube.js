@@ -7,8 +7,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { db, registerSchema, HOSTED, context } from './db.js';
 
-// Hosted, the app's own Google client (the one used for sign-in) connects every creator's channel.
-const HOSTED_CLIENT = HOSTED ? { id: process.env.GOOGLE_CLIENT_ID || '', secret: process.env.GOOGLE_CLIENT_SECRET || '' } : null;
+// Hosted, one Google client for the whole server connects every creator's channel. hosted.js
+// supplies it (admins set it in /admin; until then it is the sign-in client from .env).
+let hostedClient = () => ({ id: process.env.GOOGLE_CLIENT_ID || '', secret: process.env.GOOGLE_CLIENT_SECRET || '' });
+export const setHostedClient = (fn) => { hostedClient = fn; };
 const PUBLIC_URL = (process.env.CUTLIST_PUBLIC_URL || '').replace(/\/+$/, '');
 import { localToday } from './schedule.js';
 import { METRIC_FIELDS, STD_PERIODS, saveMetrics } from './metrics.js';
@@ -95,6 +97,7 @@ export function youtubeFields(video, short) {
   return {
     youtube_id: video.youtube_id ?? null,
     youtube_url: youtubeUrl(video.youtube_id, short),
+    youtube_connected: isConnected(),
     youtube_stats: st ? { views: st.views, likes: st.likes, comments: st.comments, published_at: st.published_at, fetched_at: st.fetched_at } : null,
   };
 }
@@ -107,7 +110,11 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const auth = () => {
   const a = db.prepare('SELECT * FROM youtube_auth WHERE id = 1').get();
-  return HOSTED_CLIENT ? { ...a, client_id: HOSTED_CLIENT.id, client_secret: HOSTED_CLIENT.secret } : a;
+  if (!HOSTED) return a;
+  const c = hostedClient();
+  // A sign-in made with a client the admin has since replaced no longer works: connect again.
+  const stale = a.client_id && a.client_id !== c.id;
+  return { ...a, client_id: c.id, client_secret: c.secret, ...(stale ? { refresh_token: '', access_token: '', expires_at: 0 } : {}) };
 };
 const setAuth = (fields) => {
   const keys = Object.keys(fields);
@@ -230,7 +237,7 @@ export async function handleCallback(req, res, url) {
     const granted = String(t.scope || '').split(' ');
     const missing = SCOPES.filter((s) => !granted.includes(s));
     setAuth({ refresh_token: t.refresh_token, access_token: t.access_token, expires_at: Date.now() + (t.expires_in || 3600) * 1000,
-      connected_at: sqlNow(), last_error: '' });
+      connected_at: sqlNow(), last_error: '', ...(HOSTED ? { client_id: a.client_id } : {}) });
     if (missing.length) throw bad('Tick both boxes on Google’s screen (YouTube Analytics and your YouTube account), then connect again.');
     const ch = await google('https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&mine=true');
     const c = ch.items?.[0];

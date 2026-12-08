@@ -125,9 +125,28 @@ test('admins add, change and remove people', async () => {
 test('admins decide who may sign up and the daily assistant limit', async () => {
   const s = await boss('PUT', '/api/admin/settings', { allowed_emails: 'Dan@example.test\nboss@example.test', ai_daily: 5 });
   assert.equal(s.status, 200, s.text);
-  assert.deepEqual(s.json, { allowed_emails: ['dan@example.test', 'boss@example.test'], ai_daily: 5 });
+  assert.deepEqual({ ...s.json, youtube: undefined }, { allowed_emails: ['dan@example.test', 'boss@example.test'], ai_daily: 5, youtube: undefined });
   assert.equal((await ann('GET', '/api/auth/me')).json.ai.daily, 5);
   const signUp = (email) => browser()('POST', '/api/auth/signup', { email, password: 'a-long-password-1' });
   assert.equal((await signUp('eve@example.test')).status, 403);
   assert.equal((await signUp('dan@example.test')).status, 200);
+});
+
+test('admins set the Google client that connects YouTube', async () => {
+  const yt = async () => (await boss('GET', '/api/youtube')).json;
+  assert.equal((await yt()).has_client, false, 'no .env client in this test');
+  assert.equal((await boss('GET', '/api/admin/settings')).json.youtube.redirect_uri, `${B}/api/youtube/callback`);
+  assert.equal((await boss('PUT', '/api/admin/settings', { youtube_client_id: 'nope', youtube_client_secret: 'x' })).status, 400);
+  assert.equal((await boss('PUT', '/api/admin/settings', { youtube_client_id: '123-abc.apps.googleusercontent.com' })).status, 400, 'needs a secret');
+  assert.equal((await ann('PUT', '/api/admin/settings', { youtube_client_id: '123-abc.apps.googleusercontent.com', youtube_client_secret: 's' })).status, 403);
+  const s = await boss('PUT', '/api/admin/settings', { youtube_client_id: '123-abc.apps.googleusercontent.com', youtube_client_secret: 'GOCSPX-secret1234' });
+  assert.equal(s.status, 200, s.text);
+  assert.deepEqual([s.json.youtube.from, s.json.youtube.secret_hint], ['admin', '…1234']);
+  assert.ok(!JSON.stringify(s.json).includes('GOCSPX'), 'the secret never comes back');
+  assert.equal((await yt()).has_client, true);
+  assert.equal((await ann('GET', '/api/youtube')).json.has_client, true, 'every workspace uses it');
+  // A blank secret keeps the saved one.
+  assert.equal((await boss('PUT', '/api/admin/settings', { youtube_client_id: '123-abc.apps.googleusercontent.com', youtube_client_secret: '' })).json.youtube.secret_hint, '…1234');
+  assert.equal((await boss('PUT', '/api/admin/settings', { youtube_reset: true })).json.youtube.from, '');
+  assert.equal((await yt()).has_client, false);
 });

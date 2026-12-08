@@ -1324,3 +1324,7 @@ input[type=color] { flex: none; }
 
 @media (max-width: 1100px) { .cal-layout { grid-template-columns: minmax(0, 1fr); } .cal-side { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); } }
 @media (max-width: 860px) { .cal-grid { min-width: 820px; } .cal-head, .cal-row { min-width: 0; } .cal-month-nav h2 { font-size: 16px; } }
+.yt-card { scroll-margin-top: 16px; }
+.yt-admin .yt-steps ul { margin: 4px 0; padding-left: 18px; }
+.copyable { cursor: copy; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--text) 6%, transparent); font-size: 12.5px; word-break: break-all; }
+.copyable:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }

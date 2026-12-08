@@ -113,7 +113,10 @@ async function router() {
     await flushSaves(); // an autosave still waiting lands before the page is drawn again
     await loadLookups();
     await render(id);
-    if (newPage) {
+    const target = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+    // A #section in the address scrolls to it once, then leaves the address.
+    if (target) { target.scrollIntoView({ block: 'start' }); history.replaceState(null, '', location.pathname + location.search); }
+    else if (newPage) {
       view.scrollTop = 0;
       view.classList.remove('enter');
       void view.offsetWidth; // restart the animation
@@ -943,7 +946,9 @@ function resultsCard(v) {
     <div class="card-head">
       <h2>${icon('chart')}Results</h2>
       <div class="results-actions">
-        ${v.status === 'Published' && v.youtube_id ? `<button class="btn ghost sm" data-yt-pull="${v.id}">${icon('refresh')}Pull from YouTube</button>` : ''}
+        ${v.status === 'Published' && v.youtube_id ? (v.youtube_connected
+          ? `<button class="btn ghost sm" data-yt-pull="${v.id}">${icon('refresh')}Pull from YouTube</button>`
+          : `<a class="btn ghost sm" href="/settings#youtube" title="Sign in to YouTube once, then numbers can be pulled here">${icon('youtube')}Connect YouTube to pull</a>`) : ''}
         <span class="results-badge">${resultsBadge(logged)}</span>
       </div>
     </div>
@@ -2684,7 +2689,7 @@ function youtubeCard(yt) {
       <li>Under <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a>, set it up as <b>External</b> and add your own Google account as a test user. Then, under Audience, click <b>Publish app</b>: in Testing, Google signs you out every 7 days.</li>
       <li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a>, create one of type <b>Desktop app</b> and paste its ID and secret below.</li>
     </ol>`;
-  return `<section class="card yt-card">
+  return `<section class="card yt-card" id="youtube">
     <div class="card-head">
       <h2>${icon('youtube')}YouTube</h2>
       ${yt.connected ? `<span class="goal-chip ok-chip">${icon('check')}Connected${yt.channel_title ? ` to ${esc(yt.channel_title)}` : ''}</span>` : ''}
@@ -2705,7 +2710,7 @@ function youtubeCard(yt) {
       ? `<div class="row-actions"><button class="btn primary sm" data-yt-connect>${icon('youtube')}Connect YouTube</button>
           <span class="muted small">Sign in with the Google account that owns your channel. Read-only.</span></div>
           ${yt.last_error ? `<p class="warn small">${esc(yt.last_error)}</p>` : ''}`
-      : '<p class="muted">YouTube is not set up on this server yet.</p>')
+      : `<p class="muted">YouTube is not set up on this server yet.${IS_ADMIN ? ' <a href="/admin/youtube">Set it up in Admin</a>' : ' Ask an admin to set it up.'}</p>`)
     : `
       ${yt.has_client ? '' : steps}
       <form class="yt-client-form" id="yt-client-form">
@@ -2902,6 +2907,7 @@ const ADMIN_TABS = [
   ['tags', 'Tags', 'tag'],
   ['strategies', 'Strategies', 'target'],
   ['ai', 'AI', 'sparkles'],
+  ['youtube', 'YouTube', 'youtube', true],
   ['signup', 'Sign-up', 'shield', true],
 ].filter(([, , , hostedOnly]) => HOSTED_UI || !hostedOnly);
 
@@ -2925,6 +2931,9 @@ async function renderAdmin(tab) {
     AI_PROVIDERS = providers;
     body = aiProvidersCard(providers, aiSettings) + (server ? aiLimitCard(server) : '');
     bind = () => { bindAiSettings(); bindAiLimit(); };
+  } else if (current === 'youtube') {
+    body = ytClientCard((await api('/admin/settings')).youtube);
+    bind = bindYtClient;
   } else if (current === 'signup') {
     body = signupCard(await api('/admin/settings'));
     bind = bindSignup;
@@ -3077,6 +3086,57 @@ function bindSignup() {
     try { await api('/admin/settings', { method: 'PUT', body: { allowed_emails: e.target.allowed_emails.value } }); toast('Sign-up list saved'); router(); }
     catch (err) { toast(err.message, 'err'); }
   });
+}
+
+// The Google Cloud client every workspace uses to connect its YouTube channel.
+function ytClientCard(c) {
+  const copy = (v) => `<code class="copyable" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</code>`;
+  return `<section class="card yt-admin">
+    <div class="card-head">
+      <h2>${icon('youtube')}YouTube connection</h2>
+      ${c.from === 'admin' ? `<span class="goal-chip ok-chip">${icon('check')}Set here</span>`
+        : c.from === 'env' ? '<span class="goal-chip">From .env (Google sign-in client)</span>'
+        : '<span class="badge warn">Not set up</span>'}
+    </div>
+    <p class="muted small-note">Each workspace connects its own channel under Settings, through this one Google Cloud app. Cutlist only reads: views, likes, comments, watch time and subscribers.</p>
+    <ol class="yt-steps">
+      <li>In <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a>, pick or make a project.</li>
+      <li>Turn on the <a href="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com" target="_blank" rel="noopener">YouTube Analytics API</a> and the <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a>.</li>
+      <li>Under <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener">Audience</a>, add everyone who will connect a channel as a test user (or publish the app; in Testing, Google signs people out every 7 days).</li>
+      <li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a>, create one of type <b>Web application</b> with
+        <ul>
+          <li>Authorized JavaScript origin: ${copy(c.origin)}</li>
+          <li>Authorized redirect URI: ${copy(c.redirect_uri)}</li>
+        </ul>
+        then paste its ID and secret below.</li>
+    </ol>
+    <form class="yt-client-form" id="yt-admin-form">
+      <label class="grow">OAuth client ID <input name="youtube_client_id" value="${c.from === 'admin' ? esc(c.client_id) : ''}" placeholder="${c.from === 'env' ? esc(c.client_id) : '…apps.googleusercontent.com'}" autocomplete="off" spellcheck="false" required /></label>
+      <label class="grow">Client secret <input name="youtube_client_secret" type="password" placeholder="${c.from === 'admin' ? `saved (${esc(c.secret_hint)}); leave blank to keep` : 'GOCSPX-…'}" autocomplete="off" /></label>
+      <button class="btn primary">Save</button>
+    </form>
+    <p class="muted small-note">Changing the client signs every workspace out of YouTube; each connects again under Settings.${c.from === 'admin' ? ' <button type="button" class="link" data-yt-admin-reset>Go back to the .env client</button>' : ''}</p>
+  </section>`;
+}
+
+function bindYtClient() {
+  $('#yt-admin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/admin/settings', { method: 'PUT', body: { youtube_client_id: fd.get('youtube_client_id'), youtube_client_secret: fd.get('youtube_client_secret') } });
+      toast('Saved. Connect YouTube under Settings');
+      router();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+  $('[data-yt-admin-reset]')?.addEventListener('click', async () => {
+    if (!confirm('Go back to the Google client in .env? Every workspace will need to connect YouTube again.')) return;
+    try { await api('/admin/settings', { method: 'PUT', body: { youtube_reset: true } }); toast('Using the .env client'); router(); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+  view.querySelectorAll('[data-copy]').forEach((el) => el.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(el.dataset.copy); toast('Copied'); } catch { /* selecting it by hand still works */ }
+  }));
 }
 
 // ---------- Assistant ----------
@@ -3409,7 +3469,7 @@ document.addEventListener('click', (e) => {
   const url = new URL(a.getAttribute('href'), location.href);
   if (url.origin !== location.origin || /^\/(api|media)\//.test(url.pathname) || /\.\w+$/.test(url.pathname)) return;
   e.preventDefault();
-  navigate(url.pathname + url.search);
+  navigate(url.pathname + url.search + url.hash);
 });
 
 renderAccountFoot();
