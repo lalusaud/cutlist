@@ -3,19 +3,27 @@ import { db } from './db.js';
 import { getSettings, isShort, localToday } from './schedule.js';
 import { thumbnailUrl } from './youtube.js';
 
-export const METRIC_FIELDS = ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes'];
-export const INT_FIELDS = ['views', 'impressions', 'subs', 'comments', 'likes'];   // integers
-export const DEC_FIELDS = ['ctr', 'avd', 'apv'];                                    // decimals
+export const METRIC_FIELDS = ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes', 'engaged', 'swipe', 'long_views'];
+export const INT_FIELDS = ['views', 'impressions', 'subs', 'comments', 'likes', 'engaged', 'long_views'];   // integers
+export const DEC_FIELDS = ['ctr', 'avd', 'apv', 'swipe'];                                                  // decimals
+// What YouTube Studio shows for each kind. Shorts have no impressions or CTR: they are judged on
+// how many viewers chose to watch instead of swiping away (swipe, a percent), on engaged views
+// (views without the replays) and on how many views they sent to the long video (long_views).
+export const KIND_FIELDS = {
+  long: ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes'],
+  short: ['views', 'engaged', 'swipe', 'avd', 'apv', 'long_views', 'subs', 'comments', 'likes'],
+};
 export const STD_PERIODS = ['48h', '30d'];
 export const PERIOD_LABELS = { '48h': '48 hours after publishing', '30d': '30 days after publishing' };
 
-const RANGES = { views: [0, 1e9], impressions: [0, 1e10], apv: [0, 1000], subs: [0, 1e7], comments: [0, 1e7], likes: [0, 1e7], ctr: [0, 100], avd: [0, 1440] };
+const RANGES = { views: [0, 1e9], impressions: [0, 1e10], apv: [0, 1000], subs: [0, 1e7], comments: [0, 1e7], likes: [0, 1e7], ctr: [0, 100], avd: [0, 1440],
+  engaged: [0, 1e9], swipe: [0, 100], long_views: [0, 1e9] };
 const KINDS = ['long', 'short', 'all'];
 const PERIOD_RE = /^[a-z0-9][a-z0-9 ._+-]{0,19}$/;
 // A checkpoint labelled 48 or 30 ticks the matching checklist item, the way shorts.js ticks the link item.
 const TICKS = [['48', /48\s*hours?/i], ['30', /30\s*days?/i]];
 // views and counts read as integers, rates to 1dp, watch time to 2dp
-const PRECISION = { views: 0, impressions: 0, ctr: 1, avd: 2, apv: 1, subs_per_1k: 1, comments_per_1k: 1 };
+const PRECISION = { views: 0, impressions: 0, ctr: 1, avd: 2, apv: 1, subs_per_1k: 1, comments_per_1k: 1, engaged: 0, swipe: 1, long_views: 0 };
 
 const bad = (message) => { const err = new Error(message); err.status = 400; return err; };
 const round = (x, dp) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(dp)) : null);
@@ -60,7 +68,8 @@ export function parseMetrics(body) {
     if (!Number.isFinite(n)) throw bad(`"${f}" is not a number`);
     const [lo, hi] = RANGES[f];
     if (n < lo || n > hi) throw bad(`"${f}" must be between ${lo} and ${hi}`);
-    values[f] = round(n, INT_FIELDS.includes(f) ? 0 : 2);
+    // Watch time keeps 4 places: a Short's is typed in seconds and must read back as typed (23 s is 0.3833 min).
+    values[f] = round(n, INT_FIELDS.includes(f) ? 0 : f === 'avd' ? 4 : 2);
     hasData = true;
   }
   return { values, note: String(body.note ?? '').slice(0, 2000), hasData };
@@ -165,6 +174,9 @@ export function resultStats(rows) {
     apv: stat(value('apv'), 'apv'),
     subs_per_1k: stat(per1k('subs'), 'subs_per_1k'),
     comments_per_1k: stat(per1k('comments'), 'comments_per_1k'),
+    engaged: stat(value('engaged'), 'engaged'),
+    swipe: stat(value('swipe'), 'swipe'),
+    long_views: stat(value('long_views'), 'long_views'),
   };
 }
 
@@ -187,7 +199,7 @@ export function analytics({ period = 'best', days = 0, kind = 'long' } = {}) {
 
   const rows = db.prepare(`
     SELECT v.id, v.slug, v.title, v.status, v.publish_date, v.strategy_id, s.name AS strategy, s.goal AS strategy_goal,
-           m.period, m.views, m.impressions, m.ctr, m.avd, m.apv, m.subs, m.comments
+           m.period, m.views, m.impressions, m.ctr, m.avd, m.apv, m.subs, m.comments, m.engaged, m.swipe, m.long_views
     FROM videos v JOIN video_metrics m ON m.video_id = v.id
     LEFT JOIN strategies s ON s.id = v.strategy_id
     WHERE ${wanted ? 'm.period = ?' : `m.period IN (${placeholders(STD_PERIODS.length)})`}
@@ -237,7 +249,7 @@ export function analytics({ period = 'best', days = 0, kind = 'long' } = {}) {
   const byViews = [...scoped].sort((a, b) => (b.views ?? -1) - (a.views ?? -1) || a.title.localeCompare(b.title));
   const ytOf = db.prepare('SELECT id, youtube_id FROM videos WHERE id = ?');
   const thumb = (id) => { const v = ytOf.get(id); return v ? thumbnailUrl(v) : null; };
-  const title = (r) => ({ id: r.id, slug: r.slug, title: r.title, thumbnail_url: thumb(r.id), views: round(r.views, 0), ctr: round(r.ctr, 1), avd: round(r.avd, 2), strategy: r.strategy });
+  const title = (r) => ({ id: r.id, slug: r.slug, title: r.title, thumbnail_url: thumb(r.id), views: round(r.views, 0), ctr: round(r.ctr, 1), swipe: round(r.swipe, 1), avd: round(r.avd, 2), strategy: r.strategy });
 
   return {
     period: wanted ?? 'best',

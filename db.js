@@ -462,5 +462,11 @@ registerSchema(function coreSchema() {
     if (!cols.includes('apv')) db.exec('ALTER TABLE video_metrics ADD COLUMN apv REAL');
     // Where the numbers came from: typed in ('manual') or pulled from YouTube ('youtube').
     if (!cols.includes('source')) db.exec("ALTER TABLE video_metrics ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'");
+    // Shorts have no impressions or CTR. Studio shows them engaged views (views less replays),
+    // viewed vs. swiped away (percent who chose to watch) and, with a related video set, the views
+    // they sent to the long video.
+    if (!cols.includes('engaged')) db.exec('ALTER TABLE video_metrics ADD COLUMN engaged INTEGER');
+    if (!cols.includes('swipe')) db.exec('ALTER TABLE video_metrics ADD COLUMN swipe REAL');
+    if (!cols.includes('long_views')) db.exec('ALTER TABLE video_metrics ADD COLUMN long_views INTEGER');
   }
 });

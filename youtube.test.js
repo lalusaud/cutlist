@@ -60,7 +60,10 @@ test('analytics rows map to Cutlist fields, watch time in minutes', () => {
     columnHeaders: ['views', 'likes', 'comments', 'averageViewDuration', 'averageViewPercentage', 'subscribersGained'].map((name) => ({ name })),
     rows: [[1234, 56, 7, 245, 41.234, 9]],
   });
-  assert.deepEqual(m, { views: 1234, likes: 56, comments: 7, subs: 9, avd: 4.08, apv: 41.2 });
+  assert.deepEqual(m, { views: 1234, likes: 56, comments: 7, subs: 9, avd: 4.0833, apv: 41.2 });
+  // A Short's 23-second watch time survives the trip into minutes and back.
+  const s = mapAnalytics({ columnHeaders: [{ name: 'views' }, { name: 'averageViewDuration' }], rows: [[10, 23]] });
+  assert.equal(Math.round(s.avd * 60 * 10) / 10, 23);
   assert.equal(mapAnalytics({ columnHeaders: [], rows: [] }), null);
 });
 

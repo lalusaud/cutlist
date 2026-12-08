@@ -268,15 +268,17 @@ const TOOLS = [
     async ({ task_id, ...body }) => { await api('PATCH', `/promo/${task_id}`, body); return { result: 'saved', ui: { text: `Marked post ${task_id} ${body.state || 'updated'}` } }; }],
   ['log_numbers', 'Log YouTube numbers for a published video at a checkpoint (48h, 30d or custom). Only the fields given are stored; the rest stay as they are.',
     S({ video: VIDEO, period: str('48h, 30d or a label like 7d'), views: numP('Views'), impressions: numP('Impressions'), ctr: numP('Click-through rate %'), avd: numP('Average view duration, minutes'),
-      apv: numP('Average percentage viewed'), subs: numP('Subscribers gained'), comments: numP('Comments'), likes: numP('Likes'), note: str('Note') }, ['video', 'period']),
+      apv: numP('Average percentage viewed'), subs: numP('Subscribers gained'), comments: numP('Comments'), likes: numP('Likes'),
+      engaged: numP('Shorts only: engaged views (views without replays)'), swipe: numP('Shorts only: viewed vs. swiped away, percent who watched'),
+      long_views: numP('Shorts only: views sent to the long video'), note: str('Note') }, ['video', 'period']),
     async ({ video, period, ...fields }) => {
       const v = await findVideo(video);
       const current = (v.metrics || []).find((m) => m.period === period) || {};
-      const body = { ...Object.fromEntries(['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes', 'note'].map((f) => [f, current[f] ?? ''])), ...fields };
+      const body = { ...Object.fromEntries(['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes', 'engaged', 'swipe', 'long_views', 'note'].map((f) => [f, current[f] ?? ''])), ...fields };
       await api('PUT', `/videos/${v.id}/metrics/${encodeURIComponent(period)}`, body);
       return { result: 'logged', ui: { text: `Logged ${period} numbers for “${v.title}”`, href: link(v) } };
     }],
-  ['pull_youtube_numbers', "Pull a published video's 48h and 30d numbers from YouTube Analytics (views, likes, comments, average view duration, % viewed, subscribers gained) plus its live totals. Needs YouTube connected in Settings and the video's YouTube link. Impressions and CTR are not available this way. Numbers typed by hand are kept unless overwrite is true; only overwrite if the user asks.",
+  ['pull_youtube_numbers', "Pull a published video's 48h and 30d numbers from YouTube Analytics (views, likes, comments, average view duration, % viewed, subscribers gained) plus its live totals. Needs YouTube connected in Settings and the video's YouTube link. Impressions, CTR and the Shorts-only numbers (engaged views, viewed vs. swiped, views to the long video) are not available this way. Numbers typed by hand are kept unless overwrite is true; only overwrite if the user asks.",
     S({ video: VIDEO, overwrite: { type: 'boolean', description: 'Replace numbers that were typed by hand' } }, ['video']),
     async ({ video, overwrite }) => {
       const v = await findVideo(video);

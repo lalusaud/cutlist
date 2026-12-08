@@ -11,7 +11,7 @@ import { thumbnailUrl } from './youtube.js';
 // Rules of thumb, not laws: what a small channel can expect. Shorts are judged on their own.
 export const BENCH = {
   long: { ctrLow: 3.5, ctrGood: 6, apvLow: 35, apvGood: 50, subsPer1kLow: 2, commentsPer1kLow: 1, impressionsLow: 1000 },
-  short: { apvLow: 70, apvGood: 90, subsPer1kLow: 0.5 },
+  short: { apvLow: 70, apvGood: 90, subsPer1kLow: 0.5, swipeLow: 60, swipeGood: 75 },
 };
 
 const tagsOf = db.prepare('SELECT t.id FROM tags t JOIN video_tags vt ON vt.tag_id = t.id WHERE vt.video_id = ?');
@@ -32,8 +32,15 @@ export function adviceFor({ m, short, daysLive, median, shorts, promo, brief }) 
     else add('tip', 'Numbers', 'Too early to judge. Log the numbers after 48 hours.');
   } else {
     const per1k = (x) => (m.views > 0 && x != null ? (x * 1000) / m.views : null);
-    if (m.ctr == null && m.apv == null && m.impressions == null) {
-      add('fix', 'Numbers', 'Only public counts are logged. Add impressions, CTR and average percentage viewed from YouTube Studio: they show whether the thumbnail, the hook or the reach is what holds it back.');
+    if (short ? m.swipe == null && m.apv == null : m.ctr == null && m.apv == null && m.impressions == null) {
+      add('fix', 'Numbers', short
+        ? 'Only public counts are logged. Add "viewed vs. swiped away" and average percentage viewed from YouTube Studio: they show whether the first second or the rest of the Short is what holds it back.'
+        : 'Only public counts are logged. Add impressions, CTR and average percentage viewed from YouTube Studio: they show whether the thumbnail, the hook or the reach is what holds it back.');
+    }
+    // The Shorts feed's version of a click: did people stop scrolling for it?
+    if (short && m.swipe != null) {
+      if (m.swipe < b.swipeLow) add('fix', 'Hook', `Only ${fmt(m.swipe, 1)}% chose to watch instead of swiping away. The first second is the problem: open on the result or the most surprising frame, with words on screen from frame one.`);
+      else if (m.swipe >= b.swipeGood) add('good', 'Hook', `${fmt(m.swipe, 1)}% stopped to watch it. The opening works; keep that kind of first frame.`);
     }
     // Click: only long videos have a CTR worth reading; Shorts are swiped, not clicked.
     if (!short && m.ctr != null) {
@@ -125,7 +132,8 @@ export function performance() {
       const fixes = advice.filter((a) => a.level === 'fix').length;
       return {
         id: v.id, slug: v.slug, title: v.title, thumbnail_url: thumbnailUrl(v), publish_date: v.publish_date, days_live: daysLive, is_short: short,
-        metrics: m ? { period: m.period, views: m.views, impressions: m.impressions, ctr: m.ctr, avd: m.avd, apv: m.apv, subs: m.subs, comments: m.comments, likes: m.likes } : null,
+        metrics: m ? { period: m.period, views: m.views, impressions: m.impressions, ctr: m.ctr, avd: m.avd, apv: m.apv, subs: m.subs, comments: m.comments, likes: m.likes,
+          engaged: m.engaged, swipe: m.swipe, long_views: m.long_views } : null,
         vs_median: med && m?.views != null ? Number((m.views / med).toFixed(2)) : null,
         shorts, promo, advice,
         verdict: !m ? (daysLive < 2 ? 'Too early' : 'No numbers') : fixes ? 'Needs work' : 'On track',

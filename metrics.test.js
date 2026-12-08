@@ -12,7 +12,7 @@ process.env.CUTLIST_DB = join(tmp, 'test.db');
 
 const { db, setVideoSlug } = await import('./db.js');
 const {
-  METRIC_FIELDS, normalizePeriod, parseMetrics, getMetrics, metricsSummary,
+  METRIC_FIELDS, KIND_FIELDS, normalizePeriod, parseMetrics, getMetrics, metricsSummary,
   bestMetrics, saveMetrics, deleteMetrics, syncResultItems, resultStats, analytics,
   resultsCondition, videosNeedingResults,
 } = await import('./metrics.js');
@@ -411,8 +411,30 @@ test('every field the analytics page reads is there', () => {
 });
 
 test('the metric fields the UI builds inputs for are the ones stored', () => {
-  assert.deepEqual(METRIC_FIELDS, ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes']);
+  assert.deepEqual(METRIC_FIELDS, ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes', 'engaged', 'swipe', 'long_views']);
   const v = makeVideo();
   const [m] = saveMetrics(v, '48h', Object.fromEntries(METRIC_FIELDS.map((f) => [f, 1])));
   assert.deepEqual(METRIC_FIELDS.filter((f) => m[f] === 1), METRIC_FIELDS);
+});
+
+test('Shorts are asked for their own numbers, not impressions and CTR', () => {
+  assert.ok(!KIND_FIELDS.short.includes('impressions') && !KIND_FIELDS.short.includes('ctr'));
+  for (const f of ['engaged', 'swipe', 'long_views']) assert.ok(KIND_FIELDS.short.includes(f), `Shorts ask for ${f}`);
+  assert.ok(!KIND_FIELDS.long.some((f) => ['engaged', 'swipe', 'long_views'].includes(f)), 'long videos are unchanged');
+  for (const f of [...KIND_FIELDS.long, ...KIND_FIELDS.short]) assert.ok(METRIC_FIELDS.includes(f), `${f} is stored`);
+});
+
+test('Shorts numbers are checked and stored like the rest', () => {
+  const v = makeVideo();
+  const [m] = saveMetrics(v, '48h', { views: '1500', engaged: '900', swipe: '72.5', long_views: '14', avd: String(23 / 60) });
+  assert.equal(m.engaged, 900);
+  assert.equal(m.swipe, 72.5);
+  assert.equal(m.long_views, 14);
+  assert.equal(Math.round(m.avd * 60 * 10) / 10, 23, 'a watch time typed in seconds reads back as typed');
+  assert.throws(() => parseMetrics({ swipe: 101 }), /swipe/);
+  // A Short with only its own numbers still counts as logged.
+  const w = makeVideo();
+  saveMetrics(w, '48h', { swipe: 65 });
+  assert.equal(metricsSummary(w).done, 1);
+  assert.equal(resultStats([{ swipe: 60 }, { swipe: 80 }, { swipe: 70 }]).swipe.median, 70);
 });

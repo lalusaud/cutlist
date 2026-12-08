@@ -883,8 +883,22 @@ function shortsCard(v) {
 // ---------- results ----------
 
 // Mirrors metrics.js: the browser cannot import that module (it opens the SQLite file).
-const METRIC_FIELDS = ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes'];
-const METRIC_LABELS = { views: 'Views', impressions: 'Impressions', ctr: 'CTR %', avd: 'Avg. view (min)', apv: 'Avg. % viewed', subs: 'Subs', comments: 'Comments', likes: 'Likes' };
+const METRIC_FIELDS = ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes', 'engaged', 'swipe', 'long_views'];
+// Shorts have no impressions or CTR in Studio; they get their own numbers instead.
+const KIND_FIELDS = {
+  long: ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes'],
+  short: ['views', 'engaged', 'swipe', 'avd', 'apv', 'long_views', 'subs', 'comments', 'likes'],
+};
+const METRIC_LABELS = { views: 'Views', impressions: 'Impressions', ctr: 'CTR %', avd: 'Avg. view (min)', apv: 'Avg. % viewed', subs: 'Subs', comments: 'Comments', likes: 'Likes',
+  engaged: 'Engaged views', swipe: 'Viewed vs. swiped %', long_views: 'Views to long video' };
+const METRIC_HINTS = {
+  engaged: 'Views without the replays (Studio → Analytics → Engaged views)',
+  swipe: 'Of the people shown this Short in the feed, the percent who watched instead of swiping away (Studio → Analytics → Engagement)',
+  long_views: 'Views this Short sent to the long video through its Related video link',
+};
+// A Short's watch time is seconds long, so it is typed in seconds; it is stored in minutes like the rest.
+const metricLabel = (f, short) => (short && f === 'avd' ? 'Avg. view (sec)' : METRIC_LABELS[f]);
+const shownValue = (f, v, short) => (v == null ? '' : short && f === 'avd' ? String(Math.round(v * 600) / 10) : String(v));
 const STD_PERIODS = ['48h', '30d'];
 const PERIOD_LABELS = { '48h': '48 hours after publishing', '30d': '30 days after publishing' };
 const PERIOD_RE = /^[a-z0-9][a-z0-9 ._+-]{0,19}$/;
@@ -916,7 +930,7 @@ function resultsCard(v) {
     </div>
     <p class="muted small-note yt-pull-state" aria-live="polite"></p>
     <p class="muted small-note">The numbers you read off YouTube at each checkpoint; they feed <a href="/analytics">Analytics</a>. Three videos logged is a trend, one is an anecdote.</p>
-    <div class="snap-list">${periods.map((p) => snapBlock(p, found.get(p), v.strategy?.measure || '')).join('')}</div>
+    <div class="snap-list">${periods.map((p) => snapBlock(p, found.get(p), v.strategy?.measure || '', !!v.is_short)).join('')}</div>
     <form class="snap-add">
       <input name="period" placeholder="Add another checkpoint, e.g. 7d or 1 year…" autocomplete="off" maxlength="20" aria-label="Label for a new checkpoint" />
       <button class="btn ghost sm">${icon('plus')}Add checkpoint</button>
@@ -924,22 +938,25 @@ function resultsCard(v) {
   </section>`;
 }
 
-function snapBlock(period, m, measure) {
+function snapBlock(period, m, measure, short = false) {
   const standard = STD_PERIODS.includes(period);
   const data = hasNumbers(m);
   const ph = measure ? `Measure: ${measure}` : 'What this checkpoint was for, in words';
-  return `<form class="snap-block${data ? ' has-data' : ''}" data-period="${esc(period)}">
+  // This kind's fields, plus any other field that already holds a number, so nothing logged is hidden.
+  const own = KIND_FIELDS[short ? 'short' : 'long'];
+  const fields = [...own, ...METRIC_FIELDS.filter((f) => !own.includes(f) && m?.[f] != null)];
+  return `<form class="snap-block${data ? ' has-data' : ''}" data-period="${esc(period)}" data-kind="${short ? 'short' : 'long'}">
     <div class="snap-head">
       <strong>${esc(period)}</strong>
       <span class="muted small">${esc(standard ? PERIOD_LABELS[period] : 'custom checkpoint')}</span>
-      <span class="snap-state muted small"${data ? '' : ' hidden'}>${data ? (m.source === 'youtube' ? `${icon('youtube')}From YouTube · impressions and CTR are typed from Studio` : `Last logged ${esc(timeAgo(m.noted_at))}`) : ''}</span>
+      <span class="snap-state muted small"${data ? '' : ' hidden'}>${data ? (m.source === 'youtube' ? `${icon('youtube')}From YouTube · ${short ? 'engaged views, viewed vs. swiped and views to the long video' : 'impressions and CTR'} are typed from Studio` : `Last logged ${esc(timeAgo(m.noted_at))}`) : ''}</span>
       <span class="snap-saved muted small" aria-live="polite"></span>
       ${standard ? '' : `<button type="button" class="icon-action danger" data-del-snapshot="${esc(period)}" title="Remove this checkpoint" aria-label="Remove the ${esc(period)} checkpoint">${icon('trash')}</button>`}
     </div>
     <div class="snap-grid">
-      ${METRIC_FIELDS.map((f) => `<label><span>${esc(METRIC_LABELS[f])}</span>
+      ${fields.map((f) => `<label${METRIC_HINTS[f] ? ` title="${esc(METRIC_HINTS[f])}"` : ''}><span>${esc(metricLabel(f, short))}</span>
         <input name="${f}" type="number" step="any" min="0" inputmode="decimal" autocomplete="off"
-          value="${esc(m?.[f] ?? '')}" placeholder="—" /></label>`).join('')}
+          value="${esc(shownValue(f, m?.[f], short))}" placeholder="—" /></label>`).join('')}
     </div>
     <label class="snap-note"><span>Note</span>
       <textarea name="note" rows="2" placeholder="${esc(ph)}">${esc(m?.note ?? '')}</textarea></label>
@@ -1009,7 +1026,12 @@ function bindSnapshotBlock(v, form) {
   const key = `${v.id}:${form.dataset.period}`;
   const fields = () => {
     const body = { note: form.elements.note.value };
-    for (const f of METRIC_FIELDS) body[f] = form.elements[f].value.trim();
+    const short = form.dataset.kind === 'short';
+    for (const f of METRIC_FIELDS) {
+      const raw = form.elements[f]?.value.trim() ?? '';
+      // Seconds on screen, minutes on the server. A word stays a word, so the server can refuse it.
+      body[f] = short && f === 'avd' && raw !== '' && Number.isFinite(Number(raw)) ? String(Number(raw) / 60) : raw;
+    }
     return body;
   };
   const run = (body) => saveSnapshot(v.id, form, body);
@@ -1052,7 +1074,7 @@ async function pullFromYouTube(v, btn, overwrite = false) {
     const r = await api(`/videos/${v.id}/youtube`, { method: 'POST', body: { overwrite } });
     const kept = r.results.some((x) => x.state === 'kept');
     const pulled = r.results.some((x) => x.state === 'pulled');
-    if (kept && !overwrite && confirm(`Some checkpoints have numbers you typed in. Replace their views, likes, comments, watch time and subs with YouTube's? (Impressions, CTR and notes stay.)`)) {
+    if (kept && !overwrite && confirm(`Some checkpoints have numbers you typed in. Replace their views, likes, comments, watch time and subs with YouTube's? (The numbers YouTube doesn't send, and notes, stay.)`)) {
       return pullFromYouTube(v, btn, true);
     }
     toast(pulled ? 'Numbers pulled from YouTube' : 'Checked YouTube');
@@ -1080,7 +1102,7 @@ function bindResults(v) {
     const sel = `.snap-block[data-period="${CSS.escape(period)}"]`;
     if (card.querySelector(sel)) { toast(`The ${period} checkpoint is already on this page`, 'err'); return; }
     SEEN_PERIODS.add(period);
-    card.querySelector('.snap-list').insertAdjacentHTML('beforeend', snapBlock(period, null, v.strategy?.measure || ''));
+    card.querySelector('.snap-list').insertAdjacentHTML('beforeend', snapBlock(period, null, v.strategy?.measure || '', !!v.is_short));
     const form = card.querySelector(sel);
     bindSnapshotBlock(v, form);
     add.period.value = '';
@@ -1608,12 +1630,16 @@ async function renderAnalytics() {
 
 const AN_BY = { strategy: ['By strategy', 'target', 'by_strategy'], style: ['By style', 'palette', 'by_style'], tag: ['By tag', 'tag', 'by_tag'] };
 
+// Shorts have no CTR; the share who watched instead of swiping away stands in its place.
+const rateOf = (kind) => (kind === 'short' ? { key: 'swipe', tile: 'Median viewed vs. swiped', col: 'Viewed', title: 'Viewed vs. swiped away' } : { key: 'ctr', tile: 'Median CTR', col: 'CTR', title: 'Click-through rate' });
+
 function analyticsBody(a, by, lib) {
   const ch = a.channel;
+  const rate = rateOf(a.kind);
   const tiles = [
     ['chart', 'Videos counted', num(a.count)],
     ['eye', 'Median views', num(ch.views?.median)],
-    ['target', 'Median CTR', `${num(ch.ctr?.median, 1)}%`],
+    ['target', rate.tile, `${num(ch[rate.key]?.median, 1)}%`],
     ['clock', 'Median watch time', `${num(ch.avd?.median, 2)} min`],
   ];
   return `
@@ -1632,7 +1658,7 @@ function analyticsBody(a, by, lib) {
             <span class="muted small">median per video</span>
           </div>
           ${Object.entries(AN_BY).map(([k, [, , key]]) => `<div class="an-panel" role="tabpanel" id="an-panel-${k}" data-an-panel="${k}" ${k === by ? '' : 'hidden'}>
-            ${rankTable(a[key], ch, k)}</div>`).join('')}
+            ${rankTable(a[key], ch, k, a.kind)}</div>`).join('')}
         </section>
       </div>
       <aside class="cal-side an-side">
@@ -1645,15 +1671,16 @@ function analyticsBody(a, by, lib) {
 }
 
 // Rows arrive ranked by median views; the top one is the leader and is marked as such.
-function rankTable(groups, channel, filter) {
+function rankTable(groups, channel, filter, kind) {
   const max = Math.max(0, ...groups.map((g) => g.stats.views?.median ?? 0));
+  const rate = rateOf(kind);
   return groups.length ? `<div class="an-scroll"><table class="videos analytics-table">
-      <thead><tr><th>Name</th><th class="num">n</th><th class="num">Views</th><th class="num">CTR</th><th class="num">AVD</th><th class="num">Subs/1k</th><th class="num">Comments/1k</th></tr></thead>
-      <tbody>${groups.map((g, i) => rankRow(g, max, channel, filter, i === 0 && groups.length > 1)).join('')}</tbody>
+      <thead><tr><th>Name</th><th class="num">n</th><th class="num">Views</th><th class="num" title="${rate.title}">${rate.col}</th><th class="num">AVD</th><th class="num">Subs/1k</th><th class="num">Comments/1k</th></tr></thead>
+      <tbody>${groups.map((g, i) => rankRow(g, max, channel, filter, i === 0 && groups.length > 1, rate.key)).join('')}</tbody>
     </table></div>` : '<p class="cal-empty">Nothing logged for these yet.</p>';
 }
 
-function rankRow(g, max, channel, filter, lead) {
+function rankRow(g, max, channel, filter, lead, rateKey = 'ctr') {
   const s = g.stats;
   const views = s.views?.median;
   const cell = (v, dp, base = null, suffix = '') => `<td class="num">${thinWrap(g.n, num(v, dp) + suffix)}${deltaChip(v, base, dp)}</td>`;
@@ -1664,7 +1691,7 @@ function rankRow(g, max, channel, filter, lead) {
       ${g.goal ? `<div class="muted small">${esc(g.goal)}</div>` : ''}</td>
     <td class="num"><span class="n-chip${g.n < MIN_SAMPLE ? ' thin' : ''}">${g.n}</span></td>
     <td class="num an-views">${thinWrap(g.n, `${num(views)}<span class="bar"><i style="width:${width}%"></i></span>`)}${deltaChip(views, channel.views?.median)}</td>
-    ${cell(s.ctr?.median, 1, channel.ctr?.median, '%')}
+    ${cell(s[rateKey]?.median, 1, channel[rateKey]?.median, '%')}
     ${cell(s.avd?.median, 2)}
     ${cell(s.subs_per_1k?.median, 1)}
     ${cell(s.comments_per_1k?.median, 1)}
@@ -1680,7 +1707,7 @@ function titleCard(title, ic, list) {
         <span class="an-pos">${i + 1}</span>
         ${t.thumbnail_url ? `<img class="gr-thumb sm" src="${esc(t.thumbnail_url)}" alt="" loading="lazy" />` : `<span class="gr-thumb sm none">${icon('play')}</span>`}
         <span class="an-rank-main"><span class="t" title="${esc(t.title)}">${esc(t.title)}</span>
-          <span class="muted small an-nums">${num(t.views)} views${t.ctr != null ? ` · ${num(t.ctr, 1)}%` : ''}${t.avd != null ? ` · ${num(t.avd, 2)} min` : ''}${t.strategy ? ` · ${esc(t.strategy)}` : ''}</span></span>
+          <span class="muted small an-nums">${num(t.views)} views${t.ctr != null ? ` · ${num(t.ctr, 1)}%` : t.swipe != null ? ` · ${num(t.swipe, 1)}% viewed` : ''}${t.avd != null ? ` · ${num(t.avd, 2)} min` : ''}${t.strategy ? ` · ${esc(t.strategy)}` : ''}</span></span>
       </a></li>`).join('')}
     </ol>
   </section>`;
@@ -2434,7 +2461,7 @@ function growthRow(p, bench) {
       ${cell(m.views != null ? num(m.views) : null)}
       ${cell(p.vs_median != null ? `${num(p.vs_median, 1)}×` : null, p.vs_median == null ? '' : p.vs_median >= 1.2 ? 'good' : p.vs_median <= 0.6 ? 'bad' : '')}
       ${cell(m.impressions != null ? num(m.impressions) : null)}
-      ${p.is_short ? cell(null) : cell(pct(m.ctr, 1), levelClass(m.ctr, b.ctrLow, b.ctrGood))}
+      ${p.is_short ? cell(pct(m.swipe, 1), levelClass(m.swipe, b.swipeLow, b.swipeGood)) : cell(pct(m.ctr, 1), levelClass(m.ctr, b.ctrLow, b.ctrGood))}
       ${cell(pct(m.apv), levelClass(m.apv, b.apvLow, b.apvGood))}
       ${cell(m.subs != null ? num(m.subs) : null)}
       <td class="n">${shorts}</td>
@@ -2448,7 +2475,7 @@ function growthRow(p, bench) {
 
 function growthTable(videos, g, type) {
   const head = `<thead><tr><th>Video</th><th class="n">Views</th><th class="n" title="Views compared with your usual for this kind">vs usual</th>
-    <th class="n">Impr.</th><th class="n">CTR</th><th class="n">% viewed</th><th class="n">Subs</th><th class="n">Shorts</th><th class="n">Posts</th><th>Verdict</th><th></th></tr></thead>`;
+    <th class="n">Impr.</th><th class="n" title="Click-through rate. For Shorts: viewed vs. swiped away">CTR</th><th class="n">% viewed</th><th class="n">Subs</th><th class="n">Shorts</th><th class="n">Posts</th><th>Verdict</th><th></th></tr></thead>`;
   const kind = (short) => videos.filter((v) => v.is_short === short);
   const body = (label, rows) => !rows.length ? '' : `<tbody>
     ${type === 'all' ? `<tr class="gr-kind"><th colspan="11">${label} <span class="count">${rows.length}</span></th></tr>` : ''}
@@ -2456,7 +2483,7 @@ function growthTable(videos, g, type) {
   return `<section class="card flush gr-table-card">
     <div class="vd-card-head"><h2>${icon('trending')}How each video is doing <span class="count">${videos.length}</span></h2><a class="link" href="/analytics">Analytics ${icon('arrowRight')}</a></div>
     ${videos.length ? `<div class="gr-scroll"><table class="gr-table">${head}${body('Videos', kind(false))}${body('Shorts', kind(true))}</table></div>
-      <p class="muted small-note gr-foot">Numbers from each video's Results. Impressions, CTR and % viewed come from YouTube Studio; with them the advice can tell a thumbnail problem from a hook or reach problem. "vs usual" starts once three videos of a kind are logged.</p>`
+      <p class="muted small-note gr-foot">Numbers from each video's Results. Impressions, CTR and % viewed come from YouTube Studio (for Shorts, the CTR column shows viewed vs. swiped away); with them the advice can tell a thumbnail problem from a hook or reach problem. "vs usual" starts once three videos of a kind are logged.</p>`
       : '<p class="cal-empty">Nothing published yet.</p>'}
   </section>`;
 }

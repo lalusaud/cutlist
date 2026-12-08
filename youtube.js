@@ -401,7 +401,7 @@ export function mapAnalytics(data) {
   const avdSec = get('averageViewDuration');
   return {
     views: get('views'), likes: get('likes'), comments: get('comments'), subs: get('subscribersGained'),
-    avd: avdSec == null ? null : Number((avdSec / 60).toFixed(2)),
+    avd: avdSec == null ? null : Number((avdSec / 60).toFixed(4)),
     apv: get('averageViewPercentage') == null ? null : Number(get('averageViewPercentage').toFixed(1)),
   };
 }
@@ -427,7 +427,7 @@ const metricRow = db.prepare('SELECT * FROM video_metrics WHERE video_id = ? AND
 
 /**
  * Pull a video's checkpoints. A checkpoint whose numbers were typed by hand is kept unless
- * overwrite is set; impressions, CTR and the note are always kept, since YouTube does not send them.
+ * overwrite is set; impressions, CTR, the Shorts numbers and the note are always kept, since YouTube does not send them.
  */
 export async function pullVideo(videoId, { overwrite = false, today = localToday() } = {}) {
   const v = db.prepare('SELECT id, title, status, publish_date, youtube_id FROM videos WHERE id = ?').get(videoId);
