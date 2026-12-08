@@ -149,142 +149,101 @@ hydrateIcons();
 async function renderDashboard() {
   const [d, due] = await Promise.all([api('/dashboard'), api('/due')]);
   const inProgress = ['Scripting', 'Filming', 'Editing'].reduce((n, s) => n + (d.byStatus[s] || 0), 0);
-  const maxTag = Math.max(1, ...d.byTag.map((t) => t.count));
-  const maxStyle = Math.max(1, ...d.byStyle.map((s) => s.count));
   const waiting = d.needResults.videos;
+  const late = due.items.filter((i) => i.overdue).length;
+  const hour = new Date().getHours();
+  const hello = hour < 5 ? 'Working late' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const groups = dueGroups(due.items);
 
   view.innerHTML = `
     <header class="page-head">
-      <div><h1>Dashboard</h1><p class="sub">${pageSummary([
-        `${d.total} video${d.total === 1 ? '' : 's'}`,
+      <div><h1>${hello}</h1><p class="sub"><span>${[
+        due.items.length ? `${late ? `<strong class="late">${late} late</strong> · ` : ''}${due.items.length} thing${due.items.length === 1 ? '' : 's'} due` : 'Nothing due today',
         inProgress ? `${inProgress} in progress` : '',
-        due.items.length ? `${due.items.length} post${due.items.length === 1 ? '' : 's'} due` : '',
-        waiting.length ? `${waiting.length} waiting for numbers` : '',
-      ])}</p></div>
+        `${d.total} video${d.total === 1 ? '' : 's'} in all`,
+      ].filter(Boolean).join(' · ')}</span></p></div>
       <button class="btn primary" data-new-video>${icon('plus')}New video</button>
     </header>
 
-    <section class="stats">
-      <div class="stat"><span class="stat-ic">${icon('layers')}</span><span>Total videos</span><strong>${d.total}</strong></div>
-      <div class="stat"><span class="stat-ic s-film">${icon('loader')}</span><span>In progress</span><strong>${inProgress}</strong></div>
-      <div class="stat"><span class="stat-ic s-pub">${icon('checkCircle')}</span><span>Published</span><strong>${d.byStatus.Published || 0}</strong></div>
-      <div class="stat"><span class="stat-ic s-edit">${icon('brief')}</span><span>Need a brief</span><strong>${d.needsBrief}</strong></div>
-      <a class="stat" href="/videos?results=open"><span class="stat-ic s-script">${icon('chart')}</span><span>Waiting for numbers</span><strong>${waiting.length}</strong></a>
-    </section>
+    <nav class="dash-pipe" aria-label="Pipeline">${STATUSES.map((st, i) => `
+      ${i ? `<span class="dash-pipe-arrow" aria-hidden="true">${icon('chevron')}</span>` : ''}
+      <a class="stage ${STATUS_CLASS[st]}" href="/videos?status=${encodeURIComponent(st)}"><strong>${d.byStatus[st] || 0}</strong><span>${esc(st)}</span></a>`).join('')}
+    </nav>
 
-    ${dueCard(due.items)}
-
-    ${scheduleCard(d.schedule)}
-
-    ${d.needShorts.videos.length ? `<section class="card">
-      <div class="card-head"><h2>${icon('scissors')}Videos that need Shorts</h2><span class="muted small">Target: ${d.needShorts.target} per video · <a href="/settings">change</a></span></div>
-      <ul class="sched-list">
-        ${d.needShorts.videos.slice(0, 6).map((v) => `<li><a href="${videoHref(v)}">
-          <span class="un-title">${esc(v.title)}</span>
-          ${statusPill(v.status)}
-          <span class="muted nowrap">${v.shorts_count}/${d.needShorts.target} Shorts</span></a></li>`).join('')}
-      </ul>
-      ${d.needShorts.videos.length > 6 ? `<p class="muted small">+${d.needShorts.videos.length - 6} more</p>` : ''}
-    </section>` : ''}
-
-    ${waiting.length ? `<section class="card">
-      <div class="card-head"><h2>${icon('chart')}Published, no numbers logged</h2><a href="/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
-      <ul class="sched-list">
-        ${waiting.slice(0, 6).map((v) => `<li><a href="${videoHref(v)}">
-          <span class="pub-date ${v.publish_date ? '' : 'muted'}">${v.publish_date ? fmtDate(v.publish_date) : 'no date'}</span>
-          <span class="un-title">${esc(v.title)}</span>${shortBadge(v)}${statusPill(v.status)}
-          <span class="log-hint">${icon('chart')}Log numbers</span></a></li>`).join('')}
-      </ul>
-      ${waiting.length > 6 ? `<p class="muted small">+${waiting.length - 6} more</p>` : ''}
-    </section>` : ''}
-
-    ${d.upNext.length ? `<section class="card">
-      <h2>${icon('zap')}Up next</h2>
-      <ul class="up-next">
-        ${d.upNext.map((u) => `
-          <li><a href="${videoHref(u)}">
-            ${statusPill(u.status)}
-            <span class="un-title">${esc(u.title)}</span>
-            <span class="un-todo ${u.brief_complete ? '' : 'warn'}">${esc(u.todo)}${u.open > 1 ? ` <span class="muted">+${u.open - 1} more</span>` : ''}</span>
-          </a></li>`).join('')}
-      </ul>
-    </section>` : ''}
-
-    <section class="card">
-      <h2>${icon('activity')}Pipeline</h2>
-      <div class="pipeline">
-        ${STATUSES.map((s) => `
-          <a class="stage ${STATUS_CLASS[s]}" href="/videos?status=${encodeURIComponent(s)}">
-            <strong>${d.byStatus[s] || 0}</strong><span>${esc(s)}</span>
-          </a>`).join('')}
+    <div class="cal-layout dash-layout">
+      <div class="cal-main">
+        ${dashUpNext(d.upNext)}
+        ${groups.length ? `<section class="card flush gr-todo dash-due">
+          <div class="vd-card-head"><h2>${icon('bell')}Due now <span class="count">${due.items.length}</span></h2><a class="link" href="/growth">Growth ${icon('arrowRight')}</a></div>
+          ${groups.slice(0, 3).map(dueGroup).join('')}
+          ${groups.length > 3 ? `<a class="dash-more" href="/growth">+${groups.slice(3).reduce((n, g) => n + g.items.length, 0)} more for ${groups.length - 3} other video${groups.length - 3 === 1 ? '' : 's'} on Growth</a>` : ''}
+        </section>` : ''}
+        <section class="card flush">
+          <div class="vd-card-head"><h2>${icon('clock')}Recently updated</h2><a class="link" href="/videos">All videos ${icon('arrowRight')}</a></div>
+          ${d.recent.length ? `<ul class="vrows">${d.recent.map(videoRow).join('')}</ul>`
+            : `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>No videos yet.</p><button class="btn primary" data-new-video>${icon('plus')}Create your first video</button></div>`}
+        </section>
       </div>
-    </section>
-
-    <div class="grid-2">
-      <section class="card">
-        <h2>${icon('tag')}Videos by tag</h2>
-        ${d.byTag.length ? `<ul class="bars">
-          ${d.byTag.map((t) => `
-            <li><a href="/videos?tag=${t.id}">
-              <span class="bar-label"><span class="vtag" style="--c:${esc(t.color)}">${esc(t.name)}</span></span>
-              <span class="bar"><i style="width:${(t.count / maxTag) * 100}%;background:${esc(t.color)}"></i></span>
-              <span class="bar-n">${t.count}</span></a></li>`).join('')}
-          ${d.untagged ? `<li class="muted"><span class="bar-label">Untagged</span><span class="bar"></span><span class="bar-n">${d.untagged}</span></li>` : ''}
-        </ul>` : `<p class="muted">No tags yet${IS_ADMIN ? ' — <a href="/admin/tags">add some in Admin</a>' : ''}.</p>`}
-      </section>
-
-      <section class="card">
-        <h2>${icon('palette')}Videos by style</h2>
-        ${d.byStyle.length ? `<ul class="bars">
-          ${groupStyles(d.byStyle).filter((grp) => grp.items.length).map((grp) => `
-            <li class="bars-group">${grp.label}</li>
-            ${grp.items.map((s) => `
-            <li><a href="/videos?style=${s.id}">
-              <span class="bar-label">${esc(s.name)}</span>
-              <span class="bar"><i style="width:${(s.count / maxStyle) * 100}%"></i></span>
-              <span class="bar-n">${s.count}</span></a></li>`).join('')}`).join('')}
-        </ul>` : `<p class="muted">No styles yet${IS_ADMIN ? ' — <a href="/admin/styles">add one in Admin</a>' : ''}.</p>`}
-      </section>
-    </div>
-
-    <section class="card">
-      <div class="card-head"><h2>${icon('clock')}Recently updated</h2><a href="/videos">All videos ${icon('arrowRight')}</a></div>
-      ${d.recent.length ? `<ul class="vrows">${d.recent.map(videoRow).join('')}</ul>`
-        : `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>No videos yet.</p><button class="btn primary" data-new-video>${icon('plus')}Create your first video</button></div>`}
-    </section>`;
+      <aside class="cal-side dash-side">
+        ${dashSchedule(d.schedule)}
+        ${dashAttention(d, waiting)}
+      </aside>
+    </div>`;
 }
 
-function scheduleCard(sc) {
+// Unpublished videos and the next thing each one needs.
+function dashUpNext(list) {
+  if (!list.length) return '';
+  return `<section class="card flush">
+    <div class="vd-card-head"><h2>${icon('zap')}Up next</h2><a class="link" href="/videos">Videos ${icon('arrowRight')}</a></div>
+    <ul class="dash-next">${list.slice(0, 6).map((u) => `<li><a href="${videoHref(u)}">
+      ${statusPill(u.status)}
+      <span class="dash-next-main"><span class="un-title">${esc(u.title)}</span>
+        <span class="un-todo ${u.brief_complete ? '' : 'warn'}">${icon(u.brief_complete ? 'checklist' : 'brief')}${esc(u.todo)}${u.open > 1 ? ` <span class="muted">+${u.open - 1} more</span>` : ''}</span></span>
+      ${icon('chevron', 'dash-chev')}</a></li>`).join('')}</ul>
+  </section>`;
+}
+
+// The next 14 days against the posting goal, and what goes out.
+function dashSchedule(sc) {
   const { planned, target, upcoming, overdue } = sc;
-  const gap = (have, want) => Math.max(0, want - have);
-  const warnings = [];
-  if (!upcoming.length) warnings.push('Nothing is scheduled for the next 14 days.');
-  else {
-    if (gap(planned.long, target.long)) warnings.push(`${gap(planned.long, target.long)} more video${gap(planned.long, target.long) === 1 ? '' : 's'} needed to hit your goal.`);
-    if (gap(planned.shorts, target.shorts)) warnings.push(`${gap(planned.shorts, target.shorts)} more Short${gap(planned.shorts, target.shorts) === 1 ? '' : 's'} needed to hit your goal.`);
-  }
-  if (overdue.length) warnings.push(`${overdue.length} video${overdue.length === 1 ? ' is' : 's are'} past the publish date.`);
-  const meter = (label, have, want) => `
-    <div class="meter">
-      <div class="meter-top"><span>${label}</span><strong>${have}<span class="muted">/${want}</span></strong></div>
-      <div class="bar"><i style="width:${want ? Math.min(100, (have / want) * 100) : 0}%;background:${have >= want ? '#10b981' : '#f59e0b'}"></i></div>
-    </div>`;
-  const row = (v) => `<li><a href="${videoHref(v)}">
-      <span class="pub-date ${v.overdue ? 'late' : ''}">${fmtDate(v.publish_date)}</span>
-      <span class="un-title">${esc(v.title)}</span>${shortBadge(v)}${statusPill(v.status)}</a></li>`;
-  return `<section class="card">
-    <div class="card-head"><h2>${icon('calendar')}Next 14 days</h2><a href="/calendar">Open calendar ${icon('arrowRight')}</a></div>
-    <div class="sched-grid">
-      <div class="meters">
-        ${meter('Videos', planned.long, target.long)}
-        ${meter('Shorts', planned.shorts, target.shorts)}
-        ${sc.unscheduled ? `<p class="muted small">${sc.unscheduled} unpublished video${sc.unscheduled === 1 ? ' has' : 's have'} no date yet.</p>` : ''}
-      </div>
-      <div>
-        ${warnings.length ? `<ul class="sched-warn">${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p class="sched-ok">On track for the next two weeks.</p>'}
-        ${overdue.length || upcoming.length ? `<ul class="sched-list">${[...overdue, ...upcoming].slice(0, 8).map(row).join('')}</ul>` : ''}
-      </div>
+  const meter = (label, have, want) => `<div class="meter">
+    <div class="meter-top"><span>${label}</span><strong>${have}<span class="muted">/${want}</span></strong></div>
+    <div class="bar"><i style="width:${want ? Math.min(100, (have / want) * 100) : 0}%;background:${have >= want ? '#10b981' : '#f59e0b'}"></i></div></div>`;
+  const short = Math.max(0, target.long - planned.long) + Math.max(0, target.shorts - planned.shorts);
+  const list = [...overdue, ...upcoming].slice(0, 5);
+  return `<section class="card flush">
+    <div class="vd-card-head"><h2>${icon('calendar')}Next 14 days</h2><a class="link" href="/calendar">Calendar</a></div>
+    <div class="cal-meters">
+      ${meter('Videos', planned.long, target.long)}
+      ${meter('Shorts', planned.shorts, target.shorts)}
+      <p class="${short || overdue.length || !upcoming.length ? 'warn-line' : 'ok-line'}">${
+        !upcoming.length ? 'Nothing is scheduled yet.'
+        : overdue.length ? `${overdue.length} past the publish date.`
+        : short ? `${short} more to plan to hit the goal.` : 'On track for the next two weeks.'}</p>
     </div>
+    ${list.length ? `<ul class="cal-soon">${list.map((v) => `<li><a href="${videoHref(v)}">
+      <span class="${v.overdue ? 'late' : daysFromToday(v.publish_date) <= 1 ? 'soon' : ''}">${esc(v.overdue ? `${-daysFromToday(v.publish_date)}d late` : calWhen(v.publish_date))}</span>
+      <span class="t" title="${esc(v.title)}">${shortBadge(v)}${esc(v.title)}</span></a></li>`).join('')}</ul>` : ''}
+    ${sc.unscheduled ? `<p class="muted small dash-foot">${sc.unscheduled} unpublished video${sc.unscheduled === 1 ? ' has' : 's have'} no date.</p>` : ''}
+  </section>`;
+}
+
+// Housekeeping in one list: Shorts to cut, numbers to log, briefs to write.
+function dashAttention(d, waiting) {
+  const rows = [
+    ...d.needShorts.videos.map((v) => ({ v, ic: 'scissors', text: `Cut ${d.needShorts.target - v.shorts_count} more Short${d.needShorts.target - v.shorts_count === 1 ? '' : 's'}` })),
+    ...waiting.map((v) => ({ v, ic: 'chart', text: 'Log its numbers' })),
+  ];
+  if (!rows.length && !d.needsBrief) return `<section class="card flush"><p class="cal-empty ok-line">${icon('checkCircle')} Nothing else needs attention.</p></section>`;
+  return `<section class="card flush">
+    <div class="vd-card-head"><h2>${icon('alert')}Needs attention <span class="count">${rows.length + (d.needsBrief ? 1 : 0)}</span></h2></div>
+    <ul class="dash-attn">
+      ${rows.slice(0, 6).map(({ v, ic, text }) => `<li><a href="${videoHref(v)}">${icon(ic)}
+        <span class="an-rank-main"><span class="t" title="${esc(v.title)}">${shortBadge(v)}${esc(v.title)}</span><span class="muted small">${esc(text)}</span></span></a></li>`).join('')}
+      ${d.needsBrief ? `<li><a href="/videos">${icon('brief')}<span class="an-rank-main"><span class="t">${d.needsBrief} video${d.needsBrief === 1 ? '' : 's'} without a full brief</span><span class="muted small">Open Videos to fill them in</span></span></a></li>` : ''}
+    </ul>
+    ${rows.length > 6 ? `<p class="muted small dash-foot">+${rows.length - 6} more</p>` : ''}
   </section>`;
 }
 
@@ -1609,7 +1568,7 @@ async function renderAnalytics() {
   const period = f.period || 'best';
   const days = AN_DAYS.includes(f.days) ? f.days : '0';
   const kind = AN_KINDS.includes(f.kind) ? f.kind : 'long';
-  const a = await api(`/analytics?period=${encodeURIComponent(period)}&days=${days}&kind=${kind}`);
+  const [a, lib] = await Promise.all([api(`/analytics?period=${encodeURIComponent(period)}&days=${days}&kind=${kind}`), api('/dashboard')]);
   const periods = [...new Set(['best', ...STD_PERIODS, ...SEEN_PERIODS, period])];
   view.innerHTML = `
     <header class="page-head">
@@ -1630,7 +1589,7 @@ async function renderAnalytics() {
         ${AN_DAYS.map((d) => `<option value="${d}" ${d === days ? 'selected' : ''}>${d === '0' ? 'All time' : `Last ${d} days`}</option>`).join('')}
       </select></label>
     </form>
-    ${a.count ? analyticsBody(a, AN_BY[f.by] ? f.by : 'strategy') : analyticsEmpty(a, kind, days, period)}`;
+    ${a.count ? analyticsBody(a, AN_BY[f.by] ? f.by : 'strategy', lib) : analyticsEmpty(a, kind, days, period)}`;
 
   const form = $('#an-filters');
   const go = () => navigate(`/analytics?${new URLSearchParams([...new FormData(form)].filter(([, v]) => v))}`);
@@ -1649,7 +1608,7 @@ async function renderAnalytics() {
 
 const AN_BY = { strategy: ['By strategy', 'target', 'by_strategy'], style: ['By style', 'palette', 'by_style'], tag: ['By tag', 'tag', 'by_tag'] };
 
-function analyticsBody(a, by) {
+function analyticsBody(a, by, lib) {
   const ch = a.channel;
   const tiles = [
     ['chart', 'Videos counted', num(a.count)],
@@ -1680,6 +1639,7 @@ function analyticsBody(a, by) {
         ${titleCard('Best titles', 'zap', a.top)}
         ${titleCard('Lowest views', 'activity', a.bottom)}
         ${missingCard(a.missing)}
+        ${libraryCard(lib)}
       </aside>
     </div>`;
 }
@@ -1723,6 +1683,21 @@ function titleCard(title, ic, list) {
           <span class="muted small an-nums">${num(t.views)} views${t.ctr != null ? ` · ${num(t.ctr, 1)}%` : ''}${t.avd != null ? ` · ${num(t.avd, 2)} min` : ''}${t.strategy ? ` · ${esc(t.strategy)}` : ''}</span></span>
       </a></li>`).join('')}
     </ol>
+  </section>`;
+}
+
+// How the whole library splits by tag and by style: counts of videos, not their numbers.
+function libraryCard(d) {
+  const tags = d.byTag.filter((t) => t.count).slice(0, 6);
+  const styles = d.byStyle.filter((x) => x.count).sort((x, y) => y.count - x.count).slice(0, 6);
+  if (!tags.length && !styles.length) return '';
+  const max = Math.max(1, ...tags.map((t) => t.count), ...styles.map((x) => x.count));
+  const bar = (href, label, n, color) => `<li><a href="${href}"><span class="bar-label">${label}</span>
+    <span class="bar"><i style="width:${(n / max) * 100}%${color ? `;background:${esc(color)}` : ''}"></i></span><span class="bar-n">${n}</span></a></li>`;
+  return `<section class="card flush">
+    <div class="vd-card-head"><h2>${icon('layers')}Your library</h2><span class="count">${d.total} videos</span></div>
+    ${tags.length ? `<p class="lib-label">Tags</p><ul class="bars lib-bars">${tags.map((t) => bar(`/videos?tag=${t.id}`, `<span class="vtag" style="--c:${esc(t.color)}">${esc(t.name)}</span>`, t.count, t.color)).join('')}</ul>` : ''}
+    ${styles.length ? `<p class="lib-label">Styles</p><ul class="bars lib-bars">${styles.map((x) => bar(`/videos?style=${x.id}`, esc(x.name), x.count)).join('')}</ul>` : ''}
   </section>`;
 }
 
@@ -2384,16 +2359,6 @@ function dueRow(i, { showVideo = true } = {}) {
           <button class="btn ghost sm" data-promo-state="${i.task_id}" data-state="skipped" title="Not doing this one">Skip</button></span>`
       : `<a class="btn ghost sm" href="${videoHref({ slug: i.slug, id: i.video_id })}">Open</a>`}
   </li>`;
-}
-
-function dueCard(items, { title = 'Due now', more = true } = {}) {
-  if (!items.length) return '';
-  return `<section class="card due-card">
-    <div class="card-head"><h2>${icon('bell')}${esc(title)} <span class="count">${items.length}</span></h2>
-      ${more ? `<a href="/growth">Growth ${icon('arrowRight')}</a>` : ''}</div>
-    <ul class="due-list">${items.slice(0, more ? 8 : 100).map((i) => dueRow(i)).join('')}</ul>
-    ${more && items.length > 8 ? `<p class="muted small">+${items.length - 8} more on the <a href="/growth">Growth</a> page</p>` : ''}
-  </section>`;
 }
 
 // The sidebar badge: how many things are due today or late.
