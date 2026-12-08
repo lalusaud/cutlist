@@ -486,6 +486,54 @@ function drawVideos() {
     return;
   }
   list.innerHTML = st.view === 'board' ? videoBoard(shown, st) : videoGroups(shown, st);
+  if (st.view === 'board') bindBoardDrag();
+}
+
+// Drag a card to another column to change its status. The card moves at once; if the server
+// refuses (a video can't leave Idea without its scope and brief), it goes back with the reason.
+function bindBoardDrag() {
+  let dragging = null;
+  view.querySelectorAll('[data-drag-card]').forEach((card) => {
+    card.addEventListener('dragstart', (e) => {
+      dragging = VIDEO_ROWS.find((v) => v.id === Number(card.dataset.dragCard));
+      e.dataTransfer.setData('text/plain', card.dataset.dragCard);
+      e.dataTransfer.effectAllowed = 'move';
+      requestAnimationFrame(() => card.classList.add('dragging'));
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      view.querySelectorAll('.vcol.drop').forEach((c) => c.classList.remove('drop'));
+      dragging = null;
+    });
+  });
+  view.querySelectorAll('[data-drop-status]').forEach((col) => {
+    col.addEventListener('dragover', (e) => {
+      if (!dragging || dragging.status === col.dataset.dropStatus) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      col.classList.add('drop');
+    });
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('drop'); });
+    col.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      col.classList.remove('drop');
+      const v = dragging;
+      const status = col.dataset.dropStatus;
+      if (!v || v.status === status) return;
+      const i = VIDEO_ROWS.indexOf(v);
+      VIDEO_ROWS[i] = { ...v, status };
+      drawVideos();
+      try {
+        const saved = await updateVideo(v, { status });
+        VIDEO_ROWS[VIDEO_ROWS.findIndex((x) => x.id === v.id)] = saved;
+        toast(`Moved to ${status}`);
+      } catch (err) {
+        VIDEO_ROWS[VIDEO_ROWS.findIndex((x) => x.id === v.id)] = v;
+        toast(err.message, 'err');
+      }
+      if ($('#video-list')) drawVideos();
+    });
+  });
 }
 
 function videoGroups(videos, st) {
@@ -569,12 +617,12 @@ function rowMenu(v) {
 function videoBoard(videos, st) {
   return `<div class="vboard-scroll"><div class="vboard">${STATUSES.map((s) => {
     const cards = sortVideos(videos.filter((v) => v.status === s), st.sort, s === 'Published' ? 'published' : '');
-    return `<section class="vcol" aria-label="${esc(s)}">
+    return `<section class="vcol" aria-label="${esc(s)}" data-drop-status="${esc(s)}">
       <h2 class="vcol-head"><span class="vchip-dot ${STATUS_CLASS[s]}"></span>${esc(s)}<span class="n">${cards.length}</span></h2>
       ${cards.map((v) => {
         const p = v.checklist_progress;
         const warn = v.status !== 'Published' && (v.scope_missing.length || !v.brief_complete);
-        return `<a class="vcard" href="${videoHref(v)}">
+        return `<a class="vcard" href="${videoHref(v)}" draggable="true" data-drag-card="${v.id}">
           <span class="vcard-kind">${icon(v.is_short ? 'phone' : 'video')}${v.is_short ? 'Short' : 'Video'}</span>
           <span class="vcard-title">${esc(v.title)}</span>
           <span class="vcard-foot">
