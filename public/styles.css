@@ -1172,6 +1172,8 @@ input[type=color] { flex: none; }
 .vd-form textarea.clamp { max-height: 152px; overflow: auto; }
 .vd-form textarea:hover, .vd-form input:hover { border-color: var(--line-strong); }
 .vd-brief { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 18px; }
+/* Side-by-side fields share a row height: the shorter box stretches to match its neighbour. */
+.vd-brief > label:not(.vd-wide) > textarea { flex: 1 0 auto; }
 .vd-wide { grid-column: 1 / -1; }
 .vd-titles { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .vd-titles:empty { display: none; }
