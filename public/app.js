@@ -110,6 +110,7 @@ async function router() {
   const newPage = path !== lastPath;
   lastPath = path;
   try {
+    await flushSaves(); // an autosave still waiting lands before the page is drawn again
     await loadLookups();
     await render(id);
     if (newPage) {
@@ -622,86 +623,267 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- video detail ----------
 
+// A video's page: a header, a band that shows each stage's progress and the one next
+// step, then the work in tabs (Brief, Strategy, Promotion, Shorts, Results) beside the
+// checklist and the details. The tab is kept in the address (?tab=) so a reload, or a
+// re-render after ticking an item, stays where you were.
 async function renderVideoDetail(id) {
   const v = await api(`/videos/${encodeURIComponent(decodeURIComponent(id))}`);
   const advice = await adviceCard(v);
   // Show the current slug in the address bar, e.g. after a rename or when opened by id
   if (v.slug && id !== v.slug) {
-    history.replaceState(null, '', videoHref(v));
+    history.replaceState(null, '', videoHref(v) + location.search);
     lastPath = videoHref(v);
   }
-  const styles = v.styles.map((s) => STYLES.find((x) => x.id === s.id)).filter(Boolean);
+  const tabs = videoTabs(v, advice);
+  const want = new URLSearchParams(location.search).get('tab');
+  const tab = tabs.some((t) => t.key === want) ? want : defaultTab(v);
   view.innerHTML = `
     <a class="back" href="/videos">${icon('chevronLeft')}Videos</a>
-    <header class="page-head">
-      <div>
-        <h1>${esc(v.title)}</h1>
-        <p class="sub">
-          ${v.publish_date
-            ? `<span class="pub-line ${v.overdue ? 'late' : v.status === 'Published' ? 'ok' : ''}">${v.status === 'Published' ? 'Published' : v.overdue ? 'Was due' : 'Publishing'} ${fmtDate(v.publish_date, { weekday: 'long', day: 'numeric', month: 'long' })}${v.status === 'Published' ? '' : ` · ${relDay(v.publish_date)}`}</span>`
-            : `<button class="link" data-edit-video="${v.id}">Set a publish date</button>`}
-          <span class="muted">· Created ${timeAgo(v.created_at)} · updated ${timeAgo(v.updated_at)}</span></p>
-        ${v.youtube_url ? `<p class="sub yt-line"><a href="${esc(v.youtube_url)}" target="_blank" rel="noopener">${icon('youtube')}Watch on YouTube</a>${v.youtube_stats ? ` <span class="muted">· ${num(v.youtube_stats.views)} views · ${num(v.youtube_stats.likes)} likes · ${num(v.youtube_stats.comments)} comments, as of ${timeAgo(v.youtube_stats.fetched_at)}</span>` : ''}</p>`
-          : v.status === 'Published' ? `<p class="sub yt-line"><button class="link" data-edit-video="${v.id}">${icon('youtube')}Add its YouTube link</button> <span class="muted">so its numbers come in on their own</span></p>` : ''}
-        ${v.is_short ? `<p class="sub link-line">${v.parent
-          ? `Promotes <a href="${videoHref(v.parent)}">${esc(v.parent.title)}</a> ${statusPill(v.parent.status)}${v.link_warning ? ` <span class="warn">⚠ ${esc(v.link_warning)}</span>` : ''}`
-          : `<span class="warn">Not linked to a full-length video.</span> <button class="link" data-edit-video="${v.id}">Link it</button>`}</p>` : ''}
+    ${videoHead(v)}
+    <section class="card vd-progress" id="vd-progress" aria-label="Progress">${progressBand(v)}</section>
+    <div class="vd-layout">
+      <div class="vd-main">
+        <div class="seg vd-tabs" role="tablist" aria-label="Video sections" id="vd-tabs">${tabButtons(tabs, tab)}</div>
+        ${tabs.map((t) => `<div class="vd-panel" role="tabpanel" id="vd-panel-${t.key}" aria-labelledby="vd-tab-${t.key}" ${t.key === tab ? '' : 'hidden'}>${t.html()}</div>`).join('')}
       </div>
-      <div class="head-actions">
-        <button class="btn ghost" data-edit-video="${v.id}">${icon('edit')}Edit</button>
-        <button class="btn ghost danger" data-delete-video="${v.id}">${icon('trash')}Delete</button>
-      </div>
-    </header>
-
-    <nav class="stage-bar" aria-label="Stage">
-      ${STATUSES.map((st, i) => {
-        const cur = STATUSES.indexOf(v.status);
-        const locked = (!v.brief_complete || v.scope_missing.length > 0) && st !== 'Idea';
-        const why = v.scope_missing[0] ?? 'Write the brief first (who it is for and the hook)';
-        return `<button class="stage-step ${STATUS_CLASS[st]} ${i < cur ? 'past' : ''} ${i === cur ? 'current' : ''}"
-          data-set-status="${esc(st)}" ${i === cur ? 'aria-current="step" disabled' : ''}
-          title="${locked ? esc(why) : `Move to ${esc(st)}`}">
-          <span class="dot"></span>${esc(st)}${locked && i > cur ? ' <span class="lock" aria-hidden="true">🔒</span>' : ''}</button>`;
-      }).join('')}
-    </nav>
-
-    ${strategyCard(v)}
-
-    <div class="detail-grid">
-      ${briefCard(v)}
-      ${checklistCard(v)}
-    </div>
-
-    ${advice}
-
-    ${promoCard(v)}
-
-    ${v.is_short ? '' : shortsCard(v)}
-
-    ${resultsCard(v)}
-
-    <section class="card">
-      <h2>${icon('folder')}Resources</h2>
-      ${v.resources_path ? `
-        <div class="resource-row">
-          <code>${esc(v.resources_path)}</code>
-          ${HOSTED_UI ? '' : v.folder_exists
-            ? `<button class="btn primary sm" data-open-folder="${v.id}">${icon('folder')}Open folder</button>`
-            : `<span class="warn">Folder not found on this computer</span>`}
-        </div>` : '<p class="muted">No resources folder set.</p>'}
-    </section>
-
-    <section class="card">
-      <h2>${icon('tag')}Tags</h2>
-      <div class="chips">${v.tags.map(tagChip).join('') || '<span class="muted">No tags.</span>'}</div>
-    </section>
-
-    <section class="card">
-      <h2>${icon('palette')}Styles</h2>
-      ${styles.length ? `<div class="style-grid">${styles.map((s) => styleCard(s, { manage: false })).join('')}</div>`
-        : `<p class="muted">No styles applied. <button class="link" data-edit-video="${v.id}">Add a style</button></p>`}
-    </section>`;
+      <aside class="vd-side">
+        ${checklistCard(v)}
+        ${detailsCard(v)}
+      </aside>
+    </div>`;
   bindVideoDetail(v);
+  growTextareas($(`#vd-panel-${tab}`));
+}
+
+function openQuestions(v) {
+  return v.scope.flatMap((s) => s.questions).filter((q) => !q.answer.trim()).length;
+}
+
+function videoTabs(v, advice = '') {
+  const p = v.promo_progress || { total: 0, done: 0 };
+  const target = v.skip_shorts ? 0 : SETTINGS.shorts_per_video || 0;
+  const open = openQuestions(v);
+  return [
+    { key: 'brief', label: 'Brief', flag: !v.brief_complete, html: () => briefCard(v) },
+    { key: 'strategy', label: 'Strategy', flag: !v.strategy || open > 0, html: () => strategyCard(v) },
+    { key: 'promotion', label: 'Promotion', n: p.total ? `${p.done}/${p.total}` : '', html: () => promoCard(v) },
+    ...(v.is_short ? [] : [{ key: 'shorts', label: 'Shorts', n: target ? `${v.shorts.length}/${target}` : v.shorts.length ? String(v.shorts.length) : '', html: () => shortsCard(v) }]),
+    { key: 'results', label: 'Results', html: () => advice + resultsCard(v) },
+  ];
+}
+
+const tabButtons = (tabs, current) => tabs.map((t) => `<button type="button" role="tab" id="vd-tab-${t.key}" aria-controls="vd-panel-${t.key}"
+  aria-selected="${t.key === current}" tabindex="${t.key === current ? 0 : -1}" data-vd-tab="${t.key}">${t.label}${t.n ? `<span class="n">${t.n}</span>` : ''}${t.flag ? '<span class="tab-dot" role="img" aria-label="needs attention"></span>' : ''}</button>`).join('');
+
+// Open where the work is: the strategy until it is scoped, then the brief, then the numbers.
+function defaultTab(v) {
+  if (!v.strategy || v.scope_missing.length) return 'strategy';
+  if (!v.brief_complete) return 'brief';
+  return v.status === 'Published' ? 'results' : 'brief';
+}
+
+function showVideoTab(key, { focus = false } = {}) {
+  const panel = $(`#vd-panel-${key}`);
+  if (!panel) return;
+  view.querySelectorAll('.vd-panel').forEach((p) => { p.hidden = p !== panel; });
+  view.querySelectorAll('[data-vd-tab]').forEach((b) => {
+    const on = b.dataset.vdTab === key;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  });
+  history.replaceState(null, '', `${location.pathname}?tab=${key}`);
+  growTextareas(panel);
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-vd-tab],[data-vd-goto]');
+  if (!el) return;
+  showVideoTab(el.dataset.vdTab || el.dataset.vdGoto);
+  if (el.dataset.vdGoto) $('#vd-tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+// Arrow keys move between tabs, as a tab list should.
+document.addEventListener('keydown', (e) => {
+  const tab = e.target.closest?.('[data-vd-tab]');
+  if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const all = [...view.querySelectorAll('[data-vd-tab]')];
+  const i = all.indexOf(tab);
+  const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length;
+  e.preventDefault();
+  showVideoTab(all[next].dataset.vdTab, { focus: true });
+});
+
+// Textareas fit what they hold, so a brief reads as text, not as a stack of scroll boxes.
+function growTextareas(root) {
+  root?.querySelectorAll('textarea.grow').forEach(growOne);
+}
+function growOne(t) {
+  if (!t.offsetParent) return; // hidden: sized when its tab opens
+  t.style.height = 'auto';
+  t.style.height = `${t.scrollHeight + 2}px`;
+}
+
+function videoHead(v) {
+  const pub = v.status === 'Published';
+  const d = v.publish_date ? daysFromToday(v.publish_date) : null;
+  const long = v.publish_date ? esc(fmtDate(v.publish_date, { weekday: 'long', day: 'numeric', month: 'long' })) : '';
+  const when = !v.publish_date ? `<button class="link" data-edit-video="${v.id}">Set a publish date</button>`
+    : pub ? `Published ${long}`
+    : v.overdue ? `<strong class="late">${-d} day${d === -1 ? '' : 's'} late</strong>, was due ${long}`
+    : `<strong class="${d <= 1 ? 'soon' : ''}">Publishing ${relDay(v.publish_date)}</strong>${d > 1 ? '' : `, ${long}`}`;
+  const link = !v.is_short ? ''
+    : v.parent ? `Promotes <a href="${videoHref(v.parent)}">${esc(v.parent.title)}</a>${v.link_warning ? ` <span class="warn-text" title="${esc(v.link_warning)}">${icon('alert')}goes out first</span>` : ''}`
+    : `<span class="warn-text">${icon('alert')}Not linked to a video</span> <button class="link" data-edit-video="${v.id}">Link it</button>`;
+  const folder = v.resources_path && !HOSTED_UI && v.folder_exists;
+  return `<header class="vd-head">
+    <span class="vtile ${v.is_short ? 'short' : 'long'}" title="${v.is_short ? 'Short' : 'Video'}">${icon(v.is_short ? 'phone' : 'video')}</span>
+    <div class="vd-title">
+      <h1>${esc(v.title)}</h1>
+      <p class="vd-sub">${[v.is_short ? 'Short' : 'Video', when, link, `Updated ${timeAgo(v.updated_at)}`].filter(Boolean).join('<span class="sep" aria-hidden="true">·</span>')}</p>
+    </div>
+    <div class="head-actions">
+      ${folder ? `<button class="btn ghost" data-open-folder="${v.id}">${icon('folder')}Open folder</button>` : ''}
+      <button class="btn ghost" data-edit-video="${v.id}">${icon('edit')}Edit</button>
+      <div class="vmenu-wrap">
+        <button type="button" class="btn ghost vd-more" data-row-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions">${icon('more')}</button>
+        <div class="vmenu" role="menu" hidden>
+          ${v.youtube_url ? `<a role="menuitem" href="${esc(v.youtube_url)}" target="_blank" rel="noopener">${icon('youtube')}Watch on YouTube</a>` : ''}
+          ${v.is_short ? '' : `<button type="button" role="menuitem" data-new-short-for="${v.id}" data-short-title="${esc(v.title)}">${icon('scissors')}Add a Short</button>`}
+          ${v.youtube_url || !v.is_short ? '<hr />' : ''}
+          <button type="button" role="menuitem" class="danger" data-delete-video="${v.id}">${icon('trash')}Delete video</button>
+        </div>
+      </div>
+    </div>
+  </header>`;
+}
+
+// Each stage as a bar filled by its checklist, then the one thing to do next.
+function progressBand(v) {
+  const cur = STATUSES.indexOf(v.status);
+  const locked = v.scope_missing.length > 0 || !v.brief_complete;
+  const why = v.scope_missing[0] ?? 'Write the brief first: who it is for and the hook';
+  const stages = STATUSES.map((st, i) => {
+    const items = v.checklist.filter((c) => c.stage === st);
+    const done = items.filter((c) => c.done).length;
+    const pct = items.length ? (done / items.length) * 100 : i <= cur ? 100 : 0;
+    const count = items.length ? `${done}/${items.length}` : i < cur ? 'Done' : '';
+    const state = i < cur ? 'past' : i === cur ? 'current' : 'next';
+    const shut = locked && st !== 'Idea' && i !== cur;
+    return `<button type="button" class="vd-stage ${state} ${STATUS_CLASS[st]}" ${i === cur ? 'aria-current="step" disabled' : `data-set-status="${esc(st)}"`}
+      title="${i === cur ? `Now in ${esc(st)}` : shut ? esc(why) : `Move to ${esc(st)}`}">
+      <span class="vd-bar"><i style="width:${pct}%"></i></span>
+      <span class="vd-stage-label"><span>${shut && i > cur ? icon('lock') : ''}${esc(st)}</span><span class="n">${count}</span></span>
+    </button>`;
+  }).join('');
+  return `<div class="vd-stages" role="group" aria-label="Stages">${stages}</div>${nextStep(v)}`;
+}
+
+function nextStep(v) {
+  const cur = STATUSES.indexOf(v.status);
+  const next = STATUSES[cur + 1];
+  const d = v.publish_date ? daysFromToday(v.publish_date) : null;
+  const when = v.status === 'Published' || d == null ? ''
+    : v.overdue ? ` <span class="muted">It was due ${relDay(v.publish_date)}.</span>`
+    : d <= 7 ? ` <span class="muted">It goes out ${relDay(v.publish_date)}.</span>` : '';
+  const line = (ic, tone, text, action = '') => `<div class="vd-next tone-${tone}"><span class="vd-next-ic">${icon(ic)}</span><p>${text}</p>${action}</div>`;
+  const goto = (tab, label) => `<button type="button" class="btn ghost" data-vd-goto="${tab}">${label}</button>`;
+  const move = (primary) => (next ? `<button type="button" class="btn ${primary ? 'primary' : 'ghost'}" data-set-status="${esc(next)}">Move to ${esc(next)}${icon('arrowRight')}</button>` : '');
+
+  if (!v.strategy) return line('target', 'warn', '<strong>Pick a strategy first.</strong> It sets the questions that scope this video and adds its steps to the checklist.', goto('strategy', 'Open Strategy'));
+  if (v.scope_missing.length) return line('target', 'warn', `<strong>Before it leaves Idea:</strong> ${esc(v.scope_missing[0])}.`, goto('strategy', 'Open Strategy'));
+  if (!v.brief_complete) return line('brief', 'warn', '<strong>Finish the brief:</strong> who it’s for, and the hook.', goto('brief', 'Open Brief'));
+  if (v.status === 'Published') {
+    return v.has_numbers
+      ? line('checkCircle', 'ok', '<strong>Published, and its numbers are logged.</strong> Log the next checkpoint when it comes round.', goto('results', 'Open Results'))
+      : line('chart', 'info', '<strong>Published.</strong> Log its numbers 48 hours and 30 days after it went out; they feed Analytics.', goto('results', 'Log numbers'));
+  }
+  const open = v.checklist.filter((c) => c.stage === v.status && !c.done);
+  if (open.length) {
+    const n = open.length;
+    return line('clock', 'warn', `<strong>${n === 1 ? 'One thing' : `${n} things`} left in ${esc(v.status)}:</strong> ${esc(open[0].text.replace(/^./, (c) => c.toLowerCase()))}${n > 1 ? `, and ${n - 1} more` : ''}.${when}`, move(false));
+  }
+  return line('checkCircle', 'ok', `<strong>${v.status === 'Idea' ? 'Scoped and briefed.' : `Everything for ${esc(v.status)} is ticked.`}</strong>${when}`, move(true));
+}
+
+// After an autosave that may change what is locked or what comes next.
+async function refreshVideoProgress(v) {
+  try {
+    const fresh = await api(`/videos/${v.id}`);
+    if (currentVideo?.id !== fresh.id || !$('#vd-progress')) return;
+    currentVideo = fresh;
+    $('#vd-progress').innerHTML = progressBand(fresh);
+    const selected = view.querySelector('[data-vd-tab][aria-selected=true]')?.dataset.vdTab;
+    $('#vd-tabs').innerHTML = tabButtons(videoTabs(fresh), selected);
+  } catch { /* the band is a nicety; the save itself already succeeded */ }
+}
+
+// ---------- side column ----------
+
+// Which stage groups are open in the side checklist, so a re-render keeps them.
+const OPEN_STAGES = new Map();
+
+function checklistCard(v) {
+  const p = v.checklist_progress;
+  const cur = STATUSES.indexOf(v.status);
+  const opened = OPEN_STAGES.get(v.id) ?? new Set([v.status]);
+  const stages = STATUSES.filter((st) => st === v.status || v.checklist.some((i) => i.stage === st));
+  return `<section class="card flush vd-check">
+    <div class="vd-card-head"><h2>Checklist <span class="count">${p.done}/${p.total}</span></h2></div>
+    ${stages.map((st) => {
+      const items = v.checklist.filter((i) => i.stage === st);
+      const open = items.filter((i) => !i.done);
+      const idx = STATUSES.indexOf(st);
+      const [note, tone] = idx === cur ? [items.length ? `${items.length - open.length}/${items.length}` : '', '']
+        : !items.length ? ['', '']
+        : !open.length ? ['All done', 'ok']
+        : idx > cur ? [`${open.length} to do`, '']
+        : [`${open.length} open: ${open[0].text}`, 'warn'];
+      return `<details class="vd-group" data-stage="${esc(st)}" ${opened.has(st) ? 'open' : ''}>
+        <summary>${icon('chevron')}<span class="vchip-dot ${STATUS_CLASS[st]}"></span><strong>${esc(st)}</strong>${idx === cur ? '<span class="vd-now">now</span>' : ''}<span class="vd-note ${tone}" title="${esc(note)}">${esc(note)}</span></summary>
+        <ul class="cl-items">
+          ${items.map((i) => `
+            <li class="${i.done ? 'done' : ''}">
+              <label><input type="checkbox" data-check-item="${i.id}" ${i.done ? 'checked' : ''} /><span>${esc(i.text)}${i.strategy_name ? ` <em class="cl-src" title="Added by the ${esc(i.strategy_name)} strategy">${esc(i.strategy_name)}</em>` : ''}</span></label>
+              <button class="icon-btn" data-delete-item="${i.id}" title="Remove from this video" aria-label="Remove ${esc(i.text)}">${icon('x')}</button>
+            </li>`).join('')}
+        </ul>
+        <form class="cl-add" data-add-item="${v.id}" data-stage="${esc(st)}">
+          <input name="text" placeholder="Add an item…" aria-label="Add an item to ${esc(st)}" autocomplete="off" maxlength="300" />
+        </form>
+      </details>`;
+    }).join('')}
+  </section>`;
+}
+
+const shortPath = (p) => {
+  const parts = String(p).split('/').filter(Boolean);
+  return parts.length > 3 ? `…/${parts.slice(-3).join('/')}` : p;
+};
+
+function detailsCard(v) {
+  const styles = v.styles.map((s) => STYLES.find((x) => x.id === s.id)).filter(Boolean);
+  const edit = (text) => `<button class="link" data-edit-video="${v.id}">${text}</button>`;
+  const row = (label, html) => `<div><dt>${label}</dt><dd>${html}</dd></div>`;
+  const folder = !v.resources_path ? edit('Set a folder')
+    : `<span class="vd-path" title="${esc(v.resources_path)}">${esc(shortPath(v.resources_path))}</span>${!HOSTED_UI && !v.folder_exists ? '<span class="warn-text dd-sub">Not found on this computer</span>' : ''}`;
+  const yt = v.youtube_url
+    ? `<a href="${esc(v.youtube_url)}" target="_blank" rel="noopener">Watch on YouTube</a>${v.youtube_stats ? `<span class="muted dd-sub">${num(v.youtube_stats.views)} views · ${num(v.youtube_stats.likes)} likes · ${num(v.youtube_stats.comments)} comments, ${timeAgo(v.youtube_stats.fetched_at)}</span>` : ''}`
+    : v.status === 'Published' ? `${edit('Add its link')}<span class="muted dd-sub">so its numbers come in on their own</span>`
+    : '<span class="muted">Add the link once it’s uploaded</span>';
+  return `<section class="card flush vd-details">
+    <div class="vd-card-head"><h2>Details</h2>${edit('Edit')}</div>
+    <dl>
+      ${row('Publish', v.publish_date ? esc(fmtDate(v.publish_date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })) : edit('Set a date'))}
+      ${row('Strategy', v.strategy ? `${esc(v.strategy.name)}${v.strategy2 ? ` <span class="muted">+ ${esc(v.strategy2.name)}</span>` : ''}` : edit('Choose one'))}
+      ${row('Tags', v.tags.length ? `<span class="vd-tags">${v.tags.map((t) => `<span class="vtag" style="--c:${esc(t.color)}">${esc(t.name)}</span>`).join('')}</span>` : edit('Add tags'))}
+      ${row(styles.length > 1 ? 'Styles' : 'Style', styles.length
+        ? `<span class="vd-tags">${styles.map((s) => `<button type="button" class="link" data-preview-style="${s.id}" title="Preview this style">${icon('play')}${esc(s.name)}</button>`).join('')}</span>`
+        : `<span class="muted">None</span> · ${edit('Add')}`)}
+      ${row('Folder', folder)}
+      ${row('YouTube', yt)}
+    </dl>
+  </section>`;
 }
 
 // ---------- Shorts from a video ----------
@@ -815,7 +997,8 @@ function cancelSave(key) {
 function flushSaves() {
   const waiting = [...pendingSaves.values()];
   pendingSaves.clear();
-  for (const e of waiting) { clearTimeout(e.timer); e.run(e.body); }
+  for (const e of waiting) clearTimeout(e.timer);
+  return Promise.all(waiting.map((e) => e.run(e.body)));
 }
 window.addEventListener('routechange', flushSaves);
 
@@ -938,132 +1121,101 @@ function bindResults(v) {
   });
 }
 
-// ---------- brief ----------
-
 // ---------- strategy ----------
 
 const strategyOptions = (selected, none) => `<option value="">${none}</option>` +
   STRATEGIES.map((s) => `<option value="${s.id}" ${s.id === selected ? 'selected' : ''}>${esc(s.name)}${s.goal ? ` — ${esc(s.goal)}` : ''}</option>`).join('');
 
-// The first step for every video: why it's made and who it's for. The strategies'
-// questions scope the content before it leaves Idea.
+const saveLine = (text) => `<span class="muted">${esc(text)}</span>`;
+
+// The first step for every video: why it's made and who it's for. With no strategy yet the
+// tab asks for one; after that it holds the answers, which save as you type.
 function strategyCard(v) {
-  const open = v.scope.flatMap((s) => s.questions).filter((q) => !q.answer.trim()).length;
-  const badge = !v.strategy ? '<span class="badge warn">Pick a strategy</span>'
-    : open ? `<span class="badge warn">${open} question${open === 1 ? '' : 's'} to answer</span>`
-    : '<span class="badge ok">Scoped</span>';
-  return `<section class="card strategy-card">
-    <div class="card-head">
-      <h2>${icon('target')}Strategy</h2>
-      ${badge}
-    </div>
-    <form id="scope-form" class="scope-form">
-      <div class="row-2">
-        <label><span>Main strategy <em>required</em></span>
-          <select name="strategy_id">${strategyOptions(v.strategy?.id, 'Choose a strategy…')}</select></label>
-        <label><span>Second strategy</span>
+  if (!v.strategy) {
+    return `<section class="card">
+      <div class="card-head"><h2>Strategy</h2></div>
+      <p class="muted small-note">Pick the strategy first: it sets the questions that scope this video, and adds its steps to the checklist.</p>
+      <form id="scope-form" class="vd-form vd-scope-pick">
+        <label>Main strategy
+          <select name="strategy_id">${strategyOptions(null, 'Choose a strategy…')}</select></label>
+        <label>Second strategy
           <select name="strategy2_id">${strategyOptions(v.strategy2?.id, 'None')}</select></label>
-      </div>
+      </form>
+    </section>`;
+  }
+  const open = openQuestions(v);
+  return `<section class="card flush vd-strategy">
+    <form id="scope-form" class="vd-form">
       ${v.scope.map((sc) => {
         const s = STRATEGIES.find((x) => x.id === sc.id) ?? sc;
-        return `<div class="scope-block">
+        return `<div class="vd-scope">
           <div class="scope-head">
-            <strong>${esc(sc.name)}</strong>
+            <h2>${esc(sc.name)}</h2>
             ${sc.goal ? `<span class="goal-chip">${esc(sc.goal)}</span>` : ''}
-            <span class="muted small">${sc.main ? 'main' : 'second'}</span>
+            <span class="muted small">${sc.main ? 'Main strategy' : 'Second strategy'}</span>
           </div>
           ${s.summary ? `<p class="muted scope-summary">${esc(s.summary)}</p>` : ''}
           ${sc.questions.map((q) => `
-            <label><span>${esc(q.text)}</span>
-              <textarea name="q_${q.id}" rows="2">${esc(q.answer)}</textarea></label>`).join('')}
+            <label>${esc(q.text)}
+              <textarea class="grow" name="q_${q.id}" rows="2">${esc(q.answer)}</textarea></label>`).join('')}
           ${s.measure ? `<p class="scope-measure">${icon('activity')}<span>Measure: ${esc(s.measure)}</span></p>` : ''}
         </div>`;
       }).join('')}
-      ${v.strategy ? `<div class="brief-actions">
-        <span class="muted small-note" id="scope-state">${open ? 'Answer these before the video leaves Idea' : 'Strategy questions answered'}</span>
-        <button class="btn primary sm" disabled>Save answers</button>
-      </div>` : '<p class="muted small-note">Pick the strategy first: it decides the questions that scope this video and adds its steps to the checklist.</p>'}
     </form>
+    <div class="vd-foot">
+      <span class="vd-save" id="scope-state" aria-live="polite">${saveLine(open ? `${open} to answer before it leaves Idea · saves as you type` : 'All answered · saves as you type')}</span>
+      <button type="button" class="btn ghost sm" data-edit-video="${v.id}">Change strategies</button>
+    </div>
   </section>`;
 }
 
-const BRIEF_UI = [
-  ['audience', 'Who is it for?', 'input', 'e.g. Mac developers who want to run models offline', true],
-  ['hook', 'Hook / promise', 'textarea', 'The one line that makes them stay: the claim, question or result you open with', true],
-  ['keywords', 'Search keywords', 'input', 'Comma separated, e.g. local llm, ollama mac, qwen coding'],
-  ['title_options', 'Title options', 'textarea', 'One per line. Pick the final one before publishing.'],
-  ['thumbnail', 'Thumbnail idea', 'textarea', 'What is on it: face, object, 2–4 words of text'],
-  ['cta', 'Call to action', 'input', 'e.g. Watch the setup guide next'],
-  ['notes', 'Notes', 'textarea', 'Anything else: sources, sponsors, links'],
-];
+// ---------- brief ----------
+
+const briefState = (complete, text) => `${complete
+  ? `<span class="ok">${icon('check')}Complete</span>`
+  : '<span class="warn">Needs who it’s for and the hook</span>'}<span class="muted"> · ${esc(text)}</span>`;
+
+const titleList = (raw, current) => {
+  const titles = raw.split('\n').map((t) => t.trim()).filter(Boolean);
+  return titles.map((t) => `<li class="${t === current ? 'current' : ''}">
+    ${t === current ? icon('check') : '<span class="i"></span>'}
+    <span class="t">${esc(t)}</span><span class="len ${t.length > 70 ? 'over' : ''}">${t.length}/70</span>
+    ${t === current ? '<span class="muted small">current title</span>' : `<button type="button" class="link" data-use-title="${esc(t)}">Use</button>`}</li>`).join('');
+};
+const keywordChips = (raw) => raw.split(',').map((k) => k.trim()).filter(Boolean).map((k) => `<span class="vd-kw">${esc(k)}</span>`).join('');
 
 function briefCard(v) {
   const b = v.brief;
-  const titles = b.title_options.split('\n').map((t) => t.trim()).filter(Boolean);
-  const keywords = b.keywords.split(',').map((k) => k.trim()).filter(Boolean);
+  const area = (key, label, ph, { req = false, rows = 2, wide = false } = {}) => `
+    <label class="${wide ? 'vd-wide' : ''}"><span>${label}${req ? ' <em>required</em>' : ''}</span>
+      <textarea class="grow" name="${key}" rows="${rows}" placeholder="${esc(ph)}">${esc(b[key])}</textarea></label>`;
   return `<section class="card brief-card">
-    <div class="card-head">
-      <h2>${icon('brief')}Brief</h2>
-      ${v.brief_complete ? '<span class="badge ok">Ready</span>' : '<span class="badge warn">Needs audience &amp; hook</span>'}
-    </div>
-    <form id="brief-form" data-video="${v.id}" class="brief-form">
-      ${BRIEF_UI.map(([key, label, type, ph, req]) => `
-        <label class="${key === 'notes' || key === 'thumbnail' ? 'half' : ''}">
-          <span>${label}${req ? ' <em>required</em>' : ''}</span>
-          ${type === 'input'
-            ? `<input name="${key}" value="${esc(b[key])}" placeholder="${esc(ph)}" autocomplete="off" />`
-            : `<textarea name="${key}" rows="${{ hook: 4, title_options: 3, thumbnail: 4, notes: 8 }[key] ?? 2}" placeholder="${esc(ph)}">${esc(b[key])}</textarea>`}
-        </label>
-        ${key === 'keywords' && keywords.length ? `<div class="chips kw">${keywords.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div>` : ''}
-        ${key === 'title_options' && titles.length ? `<ul class="title-options">${titles.map((t) => `
-          <li><span>${esc(t)}</span><span class="muted len ${t.length > 70 ? 'over' : ''}">${t.length}/70</span>
-          ${t === v.title ? '<span class="badge ok">Current title</span>' : `<button type="button" class="link" data-use-title="${esc(t)}">Use as title</button>`}</li>`).join('')}</ul>` : ''}
-      `).join('')}
-      <div class="brief-actions">
-        <span class="muted small-note" id="brief-state">${b.updated_at ? `Saved ${timeAgo(b.updated_at)}` : 'Not saved yet'}</span>
-        <button class="btn primary sm" disabled>Save brief</button>
+    <div class="card-head"><h2>Brief</h2>
+      <span class="vd-save" id="brief-state" aria-live="polite">${briefState(v.brief_complete, b.updated_at ? `saved ${timeAgo(b.updated_at)}` : 'saves as you type')}</span></div>
+    <form id="brief-form" class="vd-form vd-brief">
+      ${area('audience', 'Who it’s for', 'e.g. Mac developers who want to run models offline', { req: true, rows: 3 })}
+      ${area('hook', 'Hook', 'The one line that makes them stay: the claim, question or result you open with', { req: true, rows: 3 })}
+      <div class="vd-wide">
+        <span class="vd-label">Title options</span>
+        <ul class="vd-titles" id="title-list">${titleList(b.title_options, v.title)}</ul>
+        <details class="vd-edit-titles" ${b.title_options.trim() ? '' : 'open'}>
+          <summary>Edit the options</summary>
+          <textarea class="grow" name="title_options" rows="3" aria-label="Title options, one per line" placeholder="One per line. Pick the final one before publishing.">${esc(b.title_options)}</textarea>
+        </details>
       </div>
+      ${area('thumbnail', 'Thumbnail or cover frame', 'What is on it: face, object, 2–4 words of text')}
+      ${area('cta', 'Call to action', 'e.g. Watch the setup guide next')}
+      <label class="vd-wide">Search keywords
+        <input name="keywords" value="${esc(b.keywords)}" placeholder="Comma separated, e.g. local llm, ollama mac, qwen coding" autocomplete="off" />
+        <span class="vd-kws" id="kw-list">${keywordChips(b.keywords)}</span></label>
+      <label class="vd-wide vd-notes">Notes
+        <textarea class="grow clamp" name="notes" rows="4" placeholder="Anything else: sources, sponsors, links">${esc(b.notes)}</textarea>
+        <button type="button" class="link vd-notes-toggle" data-notes-toggle hidden>Show all</button></label>
     </form>
   </section>`;
 }
 
-// ---------- checklist ----------
-
-function checklistCard(v) {
-  const p = v.checklist_progress;
-  const cur = STATUSES.indexOf(v.status);
-  const stages = STATUSES.filter((st) => st === v.status || v.checklist.some((i) => i.stage === st));
-  return `<section class="card checklist-card">
-    <div class="card-head">
-      <h2>${icon('checklist')}Checklist</h2>
-      <span class="muted">${p.done}/${p.total} done</span>
-    </div>
-    <div class="progress"><i style="width:${p.total ? (p.done / p.total) * 100 : 0}%"></i></div>
-    ${stages.map((st) => {
-      const items = v.checklist.filter((i) => i.stage === st);
-      const done = items.filter((i) => i.done).length;
-      const idx = STATUSES.indexOf(st);
-      return `<div class="cl-group ${idx === cur ? 'current' : idx < cur ? 'past' : 'future'}">
-        <div class="cl-head">
-          <span class="status ${STATUS_CLASS[st]}">${esc(st)}</span>
-          ${idx === cur ? '<span class="muted small">current stage</span>' : ''}
-          <span class="muted small cl-count">${done}/${items.length}</span>
-        </div>
-        <ul class="cl-items">
-          ${items.map((i) => `
-            <li class="${i.done ? 'done' : ''}">
-              <label><input type="checkbox" data-check-item="${i.id}" ${i.done ? 'checked' : ''} /><span>${esc(i.text)}${i.strategy_name ? ` <em class="cl-src" title="Added by the ${esc(i.strategy_name)} strategy">${esc(i.strategy_name)}</em>` : ''}</span></label>
-              <button class="icon-btn" data-delete-item="${i.id}" title="Remove from this video" aria-label="Remove item">${icon('x')}</button>
-            </li>`).join('')}
-        </ul>
-        <form class="cl-add" data-add-item="${v.id}" data-stage="${esc(st)}">
-          <input name="text" placeholder="Add an item…" autocomplete="off" maxlength="300" />
-        </form>
-      </div>`;
-    }).join('')}
-    <p class="muted small-note cl-foot">Items come from the checklists and strategies in <a href="/settings">Settings</a>; anything you add here is for this video only.</p>
-  </section>`;
-}
+// ---------- checklist & autosave ----------
 
 let currentVideo = null;
 
@@ -1078,35 +1230,77 @@ function bindVideoDetail(v) {
       router();
     } catch (err) { e.target.checked = !skip; toast(err.message, 'err'); }
   });
+
+  // Strategy: picking one saves at once; answers save as you type.
   const scope = $('#scope-form');
-  const scopeBody = () => {
-    const fd = new FormData(scope);
-    const answers = Object.fromEntries([...fd].filter(([k]) => k.startsWith('q_')).map(([k, val]) => [k.slice(2), val]));
-    return { strategy_id: Number(fd.get('strategy_id')) || null, strategy2_id: Number(fd.get('strategy2_id')) || null, answers };
-  };
-  const saveScope = async (msg) => {
-    try { await api(`/videos/${v.id}/scope`, { method: 'PUT', body: scopeBody() }); toast(msg); router(); }
-    catch (err) { toast(err.message, 'err'); }
-  };
-  scope.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') saveScope('Strategy updated'); });
-  scope.addEventListener('input', (e) => {
-    if (e.target.tagName !== 'TEXTAREA') return;
-    scope.querySelector('.brief-actions button').disabled = false;
-    $('#scope-state').textContent = 'Unsaved changes';
-  });
-  scope.addEventListener('submit', (e) => { e.preventDefault(); saveScope('Answers saved'); });
+  if (scope?.querySelector('select')) {
+    scope.addEventListener('change', async () => {
+      const fd = new FormData(scope);
+      try {
+        await api(`/videos/${v.id}/scope`, { method: 'PUT', body: { strategy_id: Number(fd.get('strategy_id')) || null, strategy2_id: Number(fd.get('strategy2_id')) || null } });
+        toast('Strategy updated');
+        router();
+      } catch (err) { toast(err.message, 'err'); }
+    });
+  } else if (scope) {
+    const state = $('#scope-state');
+    scope.addEventListener('input', (e) => {
+      if (e.target.tagName !== 'TEXTAREA') return;
+      growOne(e.target);
+      state.innerHTML = saveLine('Saving…');
+      const answers = Object.fromEntries([...new FormData(scope)].map(([k, val]) => [k.slice(2), val]));
+      queueSave(`scope:${v.id}`, { answers }, async (body) => {
+        try {
+          await api(`/videos/${v.id}/scope`, { method: 'PUT', body });
+          const left = Object.values(body.answers).filter((a) => !String(a).trim()).length;
+          if ($('#scope-state')) $('#scope-state').innerHTML = saveLine(left ? `Saved · ${left} to answer before it leaves Idea` : 'Saved · all answered');
+          await refreshVideoProgress(v);
+        } catch (err) {
+          if ($('#scope-state')) $('#scope-state').innerHTML = saveLine('Not saved');
+          toast(err.message, 'err');
+        }
+      });
+    });
+    scope.addEventListener('submit', (e) => e.preventDefault());
+  }
+
+  // Brief: saves as you type; the title list and keyword chips follow the fields.
   const form = $('#brief-form');
-  const save = form.querySelector('.brief-actions button');
-  form.addEventListener('input', () => { save.disabled = false; $('#brief-state').textContent = 'Unsaved changes'; });
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    save.disabled = true;
-    try {
-      await api(`/videos/${v.id}/brief`, { method: 'PUT', body: Object.fromEntries(new FormData(form)) });
-      toast('Brief saved');
-      router();
-    } catch (err) { toast(err.message, 'err'); save.disabled = false; }
+  let complete = v.brief_complete;
+  form.addEventListener('submit', (e) => e.preventDefault());
+  form.addEventListener('input', (e) => {
+    if (e.target.tagName === 'TEXTAREA') growOne(e.target);
+    if (e.target.name === 'title_options') $('#title-list').innerHTML = titleList(e.target.value, v.title);
+    if (e.target.name === 'keywords') $('#kw-list').innerHTML = keywordChips(e.target.value);
+    $('#brief-state').innerHTML = briefState(complete, 'saving…');
+    queueSave(`brief:${v.id}`, Object.fromEntries(new FormData(form)), async (body) => {
+      try {
+        const saved = await api(`/videos/${v.id}/brief`, { method: 'PUT', body });
+        const changed = saved.complete !== complete;
+        complete = saved.complete;
+        if ($('#brief-state')) $('#brief-state').innerHTML = briefState(complete, 'saved just now');
+        if (changed) await refreshVideoProgress(v);
+      } catch (err) {
+        if ($('#brief-state')) $('#brief-state').innerHTML = briefState(complete, 'not saved');
+        toast(err.message, 'err');
+      }
+    });
   });
+  // Long notes start folded to a few lines.
+  const notes = form.elements.notes;
+  const toggle = form.querySelector('[data-notes-toggle]');
+  const syncNotes = () => { toggle.hidden = notes.scrollHeight <= notes.clientHeight + 4 && notes.classList.contains('clamp'); };
+  toggle.addEventListener('click', () => {
+    notes.classList.toggle('clamp');
+    toggle.textContent = notes.classList.contains('clamp') ? 'Show all' : 'Show less';
+    growOne(notes);
+  });
+  new ResizeObserver(() => { if (notes.classList.contains('clamp')) syncNotes(); }).observe(notes);
+
+  view.querySelectorAll('.vd-group').forEach((d) => d.addEventListener('toggle', () => {
+    const open = new Set([...view.querySelectorAll('.vd-group[open]')].map((g) => g.dataset.stage));
+    OPEN_STAGES.set(v.id, open);
+  }));
   view.querySelectorAll('.cl-add').forEach((f) => f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = f.text.value.trim();
