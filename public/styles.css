@@ -83,7 +83,8 @@ nav a.active { background: color-mix(in srgb, var(--accent) 12%, transparent); c
 
 /* ---------- layout ---------- */
 main { padding: 28px 36px 60px; width: 100%; height: 100vh; overflow-y: auto; outline: none; }
-main > * { max-width: 1128px; }
+/* Pages use the width there is; only very wide screens stop growing, so lines stay readable. */
+main > * { max-width: 1760px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 22px; }
 .page-head .sub { margin: 4px 0 0; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .head-actions { display: flex; gap: 8px; }
