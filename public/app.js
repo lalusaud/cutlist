@@ -1604,12 +1604,6 @@ const thinWrap = (n, html) => n < MIN_SAMPLE
 const thinNote = (n) => n >= MIN_SAMPLE ? ''
   : `<p class="muted small-note an-note">${icon('alert')}Only ${n} video${n === 1 ? ' has' : ' have'} numbers in this view — too few to read as a trend.</p>`;
 
-const thinFooter = (groups) => {
-  if (!groups.length || groups.some((g) => g.n >= MIN_SAMPLE)) return '';
-  const best = Math.max(...groups.map((g) => g.n));
-  return `<p class="muted small-note an-foot">Even the biggest row here covers ${best} video${best === 1 ? '' : 's'} — too few to read as a trend.</p>`;
-};
-
 async function renderAnalytics() {
   const f = filtersFromAddress();
   const period = f.period || 'best';
@@ -1624,6 +1618,7 @@ async function renderAnalytics() {
     </header>
     <form class="vtoolbar" id="an-filters">
       <input type="hidden" name="kind" value="${kind}" />
+      <input type="hidden" name="by" value="${AN_BY[f.by] ? f.by : ''}" />
       <div class="seg" role="group" aria-label="Kind of video">
         ${[['long', 'Videos'], ['short', 'Shorts'], ['all', 'Everything']]
           .map(([k, label]) => `<button type="button" data-an-kind="${k}" aria-pressed="${k === kind}">${label}</button>`).join('')}
@@ -1635,15 +1630,26 @@ async function renderAnalytics() {
         ${AN_DAYS.map((d) => `<option value="${d}" ${d === days ? 'selected' : ''}>${d === '0' ? 'All time' : `Last ${d} days`}</option>`).join('')}
       </select></label>
     </form>
-    ${a.count ? analyticsBody(a) : analyticsEmpty(a, kind, days, period)}`;
+    ${a.count ? analyticsBody(a, AN_BY[f.by] ? f.by : 'strategy') : analyticsEmpty(a, kind, days, period)}`;
 
   const form = $('#an-filters');
   const go = () => navigate(`/analytics?${new URLSearchParams([...new FormData(form)].filter(([, v]) => v))}`);
   form.addEventListener('change', go);
   form.querySelectorAll('[data-an-kind]').forEach((b) => b.addEventListener('click', () => { form.elements.kind.value = b.dataset.anKind; go(); }));
+  // Compare by: switch the table in place and keep the choice in the address.
+  view.querySelectorAll('[data-an-by]').forEach((b) => b.addEventListener('click', () => {
+    const by = b.dataset.anBy;
+    view.querySelectorAll('[data-an-by]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    view.querySelectorAll('[data-an-panel]').forEach((p) => { p.hidden = p.dataset.anPanel !== by; });
+    form.elements.by.value = by === 'strategy' ? '' : by;
+    const q = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
+    history.replaceState(null, '', `/analytics${q.size ? `?${q}` : ''}`);
+  }));
 }
 
-function analyticsBody(a) {
+const AN_BY = { strategy: ['By strategy', 'target', 'by_strategy'], style: ['By style', 'palette', 'by_style'], tag: ['By tag', 'tag', 'by_tag'] };
+
+function analyticsBody(a, by) {
   const ch = a.channel;
   const tiles = [
     ['chart', 'Videos counted', num(a.count)],
@@ -1656,29 +1662,35 @@ function analyticsBody(a) {
       ${tiles.map(([ic, label, value]) => `<div class="stat"><span class="stat-ic">${icon(ic)}</span><span>${label}</span><strong>${value}</strong></div>`).join('')}
     </section>
     ${thinNote(a.count)}
-    <div class="an-grid">
-      ${rankCard('By strategy', 'target', a.by_strategy, ch, 'strategy')}
-      ${rankCard('By style', 'palette', a.by_style, ch, 'style')}
-      ${rankCard('By tag', 'tag', a.by_tag, ch, 'tag')}
-    </div>
-    <div class="an-grid">
-      ${titleCard('Best titles', 'zap', a.top)}
-      ${titleCard('Lowest views', 'activity', a.bottom)}
-      ${missingCard(a.missing)}
+    <div class="cal-layout an-layout">
+      <div class="cal-main">
+        <section class="card flush an-compare">
+          <div class="vd-card-head">
+            <h2>Compare by</h2>
+            <div class="seg" role="tablist" aria-label="Compare by">${Object.entries(AN_BY).map(([k, [label, ic, key]]) =>
+              `<button type="button" role="tab" data-an-by="${k}" aria-selected="${k === by}" aria-controls="an-panel-${k}">${icon(ic)}${label.replace('By ', '').replace(/^./, (c) => c.toUpperCase())} <span class="n">${a[key].length}</span></button>`).join('')}</div>
+            <span class="grow"></span>
+            <span class="muted small">median per video</span>
+          </div>
+          ${Object.entries(AN_BY).map(([k, [, , key]]) => `<div class="an-panel" role="tabpanel" id="an-panel-${k}" data-an-panel="${k}" ${k === by ? '' : 'hidden'}>
+            ${rankTable(a[key], ch, k)}</div>`).join('')}
+        </section>
+      </div>
+      <aside class="cal-side an-side">
+        ${titleCard('Best titles', 'zap', a.top)}
+        ${titleCard('Lowest views', 'activity', a.bottom)}
+        ${missingCard(a.missing)}
+      </aside>
     </div>`;
 }
 
 // Rows arrive ranked by median views; the top one is the leader and is marked as such.
-function rankCard(title, ic, groups, channel, filter) {
+function rankTable(groups, channel, filter) {
   const max = Math.max(0, ...groups.map((g) => g.stats.views?.median ?? 0));
-  return `<section class="card an-card">
-    <div class="card-head"><h2>${icon(ic)}${title}</h2><span class="muted small">median per video</span></div>
-    ${groups.length ? `<table class="videos analytics-table">
+  return groups.length ? `<div class="an-scroll"><table class="videos analytics-table">
       <thead><tr><th>Name</th><th class="num">n</th><th class="num">Views</th><th class="num">CTR</th><th class="num">AVD</th><th class="num">Subs/1k</th><th class="num">Comments/1k</th></tr></thead>
       <tbody>${groups.map((g, i) => rankRow(g, max, channel, filter, i === 0 && groups.length > 1)).join('')}</tbody>
-    </table>` : '<p class="muted">Nothing logged for these yet.</p>'}
-    ${thinFooter(groups)}
-  </section>`;
+    </table></div>` : '<p class="cal-empty">Nothing logged for these yet.</p>';
 }
 
 function rankRow(g, max, channel, filter, lead) {
@@ -1701,29 +1713,31 @@ function rankRow(g, max, channel, filter, lead) {
 
 function titleCard(title, ic, list) {
   if (!list.length) return '';
-  return `<section class="card an-card">
-    <h2>${icon(ic)}${title}</h2>
-    <ul class="sched-list">
-      ${list.map((t) => `<li><a href="${videoHref(t)}">
-        <span class="un-title">${esc(t.title)}</span>
-        ${t.strategy ? `<span class="muted small nowrap">${esc(t.strategy)}</span>` : ''}
-        <span class="an-nums muted nowrap">${num(t.views)} views · ${num(t.ctr, 1)}% · ${num(t.avd, 2)} min</span></a></li>`).join('')}
-    </ul>
+  return `<section class="card flush">
+    <div class="vd-card-head"><h2>${icon(ic)}${title}</h2></div>
+    <ol class="an-rank">
+      ${list.map((t, i) => `<li><a href="${videoHref(t)}">
+        <span class="an-pos">${i + 1}</span>
+        ${t.thumbnail_url ? `<img class="gr-thumb sm" src="${esc(t.thumbnail_url)}" alt="" loading="lazy" />` : `<span class="gr-thumb sm none">${icon('play')}</span>`}
+        <span class="an-rank-main"><span class="t" title="${esc(t.title)}">${esc(t.title)}</span>
+          <span class="muted small an-nums">${num(t.views)} views${t.ctr != null ? ` · ${num(t.ctr, 1)}%` : ''}${t.avd != null ? ` · ${num(t.avd, 2)} min` : ''}${t.strategy ? ` · ${esc(t.strategy)}` : ''}</span></span>
+      </a></li>`).join('')}
+    </ol>
   </section>`;
 }
 
 function missingCard(missing) {
   if (!missing.length) return '';
-  return `<section class="card an-card">
-    <div class="card-head"><h2>${icon('alert')}Waiting for numbers</h2><a href="/videos?results=open">Filter videos ${icon('arrowRight')}</a></div>
-    <p class="muted small-note">Published with nothing logged yet. Open one and fill its Results card — Analytics has nothing to rank until you do.</p>
-    <ul class="sched-list">
-      ${missing.slice(0, 8).map((m) => `<li><a href="${videoHref(m)}">
-        <span class="pub-date ${m.publish_date ? '' : 'muted'}">${m.publish_date ? fmtDate(m.publish_date) : 'no date'}</span>
-        <span class="un-title">${esc(m.title)}</span>${statusPill(m.status)}
-        <span class="log-hint">${icon('chart')}Log numbers</span></a></li>`).join('')}
+  return `<section class="card flush an-missing">
+    <div class="vd-card-head"><h2 class="late-head">${icon('alert')}Waiting for numbers <span class="count">${missing.length}</span></h2><a class="link" href="/videos?results=open">All</a></div>
+    <p class="muted small-note">Published with nothing logged yet. Fill its Results card so Analytics can rank it.</p>
+    <ul class="an-wait">
+      ${missing.slice(0, 6).map((m) => `<li><a href="${videoHref(m)}">
+        <span class="an-rank-main"><span class="t" title="${esc(m.title)}">${esc(m.title)}</span>
+          <span class="muted small">${m.publish_date ? esc(fmtDate(m.publish_date, { day: 'numeric', month: 'short' })) : 'no date'}</span></span>
+        <span class="log-hint">${icon('chart')}Log</span></a></li>`).join('')}
     </ul>
-    ${missing.length > 8 ? `<p class="muted small">+${missing.length - 8} more</p>` : ''}
+    ${missing.length > 6 ? `<p class="muted small an-more">+${missing.length - 6} more</p>` : ''}
   </section>`;
 }
 
@@ -2388,6 +2402,9 @@ async function refreshDueBadge() {
     const { items } = await api('/due');
     const el = $('#due-badge');
     if (el) { el.textContent = items.length; el.hidden = !items.length; }
+    // The same count on the mobile top bar, where the sidebar is tucked away.
+    const m = $('#mobile-due');
+    if (m) { $('#mobile-due-badge').textContent = items.length; m.hidden = !items.length; m.setAttribute('aria-label', `Growth: ${items.length} due`); }
   } catch { /* the badge is a nicety */ }
 }
 
@@ -3357,6 +3374,8 @@ const ASSIST_EXAMPLES = [
   'What is due this week, and which video needs the most help with reach?',
   'Read video_3/video_3_plan.md and fill in the brief for the Press Enter video.',
 ];
+// A short heading and icon for each example, in the same order.
+const ASSIST_EXAMPLE_HEADS = [['plus', 'Plan a video'], ['palette', 'Style from a reference'], ['bell', 'What needs attention'], ['file', 'Read a plan file']];
 let chatPoll = null;
 let pendingAttachments = [];
 
@@ -3398,36 +3417,51 @@ async function renderAssistant(chatId) {
   }
   const chat = chatId ? await api(`/ai/chats/${chatId}`).catch(() => null) : null;
   view.innerHTML = `
-    <header class="page-head">
-      <div><h1>Assistant</h1><p class="sub">Ask in plain words: it adds videos, writes briefs, builds styles from a reference video, and more. It never deletes.</p></div>
-      <a class="btn ghost" href="/assistant">${icon('plus')}New chat</a>
-    </header>
-    <div class="assist">
-      <aside class="assist-chats card">
-        <h3>Chats</h3>
-        ${chats.length ? `<ul>${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="/assistant/${c.id}">
+    <div class="assist-page">
+      <aside class="assist-list">
+        <div class="assist-list-head">
+          <h1>Assistant</h1>
+          <a class="btn primary sm" href="/assistant">${icon('plus')}New chat</a>
+        </div>
+        ${chats.length > 5 ? `<label class="assist-search">${icon('search')}<input type="search" id="chat-search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" /></label>` : ''}
+        ${chats.length ? `<ul id="chat-list">${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="/assistant/${c.id}" ${chat?.id === c.id ? 'aria-current="page"' : ''}>
           <span class="un-title">${esc(c.title)}</span><span class="muted small">${esc(timeAgo(c.updated_at))}${c.provider ? ` · ${esc(c.provider)}` : ''}</span></a></li>`).join('')}</ul>`
-          : '<p class="muted small">No chats yet.</p>'}
+          : '<p class="muted small assist-none">No chats yet. Start one on the right.</p>'}
+        <p class="muted small assist-note">It adds videos, writes briefs, builds styles from a reference video and more. It never deletes.</p>
       </aside>
-      <section class="assist-main card">
-        <div class="chat-log" id="chat-log">${chat ? chatMessagesHtml(chat) : `
-          <div class="assist-intro"><p class="muted">Try:</p>
-          ${ASSIST_EXAMPLES.map((x) => `<button class="example" data-example="${esc(x)}">${esc(x)}</button>`).join('')}</div>`}</div>
-        <form class="chat-form" id="chat-form">
+      <section class="assist-chat">
+        <header class="assist-chat-head">
+          <h2 title="${esc(chat?.title || 'New chat')}">${esc(chat?.title || 'New chat')}</h2>
+          ${chat?.running ? `<span class="badge">${icon('loader', 'spin')}Working</span>` : ''}
+        </header>
+        <div class="chat-log" id="chat-log">${chat ? `<div class="assist-col">${chatMessagesHtml(chat)}</div>` : `
+          <div class="assist-col assist-hello">
+            <span class="assist-hello-ic">${icon('sparkles')}</span>
+            <h2>What should we work on?</h2>
+            <p class="muted">Ask in plain words. It works in Cutlist for you and shows each step it takes.</p>
+            <div class="assist-examples">${ASSIST_EXAMPLES.map((x, i) => `<button type="button" class="example" data-example="${esc(x)}">
+              <span class="ex-head">${icon(ASSIST_EXAMPLE_HEADS[i]?.[0] || 'zap')}${esc(ASSIST_EXAMPLE_HEADS[i]?.[1] || 'Try')}</span><span class="ex-text">${esc(x)}</span></button>`).join('')}</div>
+          </div>`}</div>
+        <form class="assist-col chat-form assist-composer" id="chat-form">
           <div class="chat-atts" id="chat-atts"></div>
-          <textarea name="text" rows="3" placeholder="Ask the assistant…  (⌘↩ to send)" required></textarea>
+          <textarea name="text" rows="2" placeholder="Ask the assistant…" aria-label="Message" required></textarea>
           <div class="chat-bar">
-            <label class="btn ghost sm attach">${icon('upload')}Attach<input type="file" id="chat-file" multiple hidden accept="video/*,image/*,.md,.txt,.srt,.vtt,.json" /></label>
+            <label class="icon-action attach" title="Attach a file" aria-label="Attach a file">${icon('upload')}<input type="file" id="chat-file" multiple hidden accept="video/*,image/*,.md,.txt,.srt,.vtt,.json" /></label>
             <select name="provider_id" aria-label="AI provider">${providers.map((p) => `<option value="${p.id}" ${(chat ? chat.provider_id === p.id : p.is_default) ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('')}</select>
             <span class="grow"></span>
-            ${chat?.running ? `<button type="button" class="btn ghost" data-stop-chat="${chat.id}">Stop</button>` : ''}
-            <button class="btn primary" ${chat?.running ? 'disabled' : ''}>${icon('arrowRight')}Send</button>
+            <span class="muted small assist-hint">⌘↩ to send</span>
+            ${chat?.running ? `<button type="button" class="btn ghost sm" data-stop-chat="${chat.id}">Stop</button>` : ''}
+            <button class="btn primary sm" ${chat?.running ? 'disabled' : ''}>${icon('arrowRight')}Send</button>
           </div>
         </form>
       </section>
     </div>`;
+  $('#chat-search')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    $('#chat-list').querySelectorAll('li').forEach((li) => { li.hidden = !!q && !li.textContent.toLowerCase().includes(q); });
+  });
   const log = $('#chat-log');
-  log.scrollTop = log.scrollHeight;
+  if (chat) log.scrollTop = log.scrollHeight;
   renderAttachments();
   bindAssistant(chat);
   if (chat?.running) pollChat(chat.id);
@@ -3464,7 +3498,7 @@ function pollChat(id) {
       const chat = await api(`/ai/chats/${id}`);
       const log = $('#chat-log');
       const atBottom = log && log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-      if (log) { log.innerHTML = chatMessagesHtml(chat); if (atBottom) log.scrollTop = log.scrollHeight; }
+      if (log) { log.innerHTML = `<div class="assist-col">${chatMessagesHtml(chat)}</div>`; if (atBottom) log.scrollTop = log.scrollHeight; }
       if (chat.running) pollChat(id); else { refreshDueBadge(); renderAssistant(id); }
     } catch { pollChat(id); }
   }, 1200);

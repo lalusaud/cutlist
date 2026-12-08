@@ -1,6 +1,7 @@
 // Results: the YouTube numbers logged after publishing, and what they say by strategy, style and tag.
 import { db } from './db.js';
 import { getSettings, isShort, localToday } from './schedule.js';
+import { thumbnailUrl } from './youtube.js';
 
 export const METRIC_FIELDS = ['views', 'impressions', 'ctr', 'avd', 'apv', 'subs', 'comments', 'likes'];
 export const INT_FIELDS = ['views', 'impressions', 'subs', 'comments', 'likes'];   // integers
@@ -234,7 +235,9 @@ export function analytics({ period = 'best', days = 0, kind = 'long' } = {}) {
     });
 
   const byViews = [...scoped].sort((a, b) => (b.views ?? -1) - (a.views ?? -1) || a.title.localeCompare(b.title));
-  const title = (r) => ({ id: r.id, slug: r.slug, title: r.title, views: round(r.views, 0), ctr: round(r.ctr, 1), avd: round(r.avd, 2), strategy: r.strategy });
+  const ytOf = db.prepare('SELECT id, youtube_id FROM videos WHERE id = ?');
+  const thumb = (id) => { const v = ytOf.get(id); return v ? thumbnailUrl(v) : null; };
+  const title = (r) => ({ id: r.id, slug: r.slug, title: r.title, thumbnail_url: thumb(r.id), views: round(r.views, 0), ctr: round(r.ctr, 1), avd: round(r.avd, 2), strategy: r.strategy });
 
   return {
     period: wanted ?? 'best',
