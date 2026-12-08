@@ -1089,10 +1089,8 @@ body.hosted:has(#verify-banner) .sidebar { height: calc(100vh - 38px); }
 .card-head { min-height: 22px; }
 
 /* Lists in a card run edge to edge, one hairline between rows, as the Videos rows do. */
-.card > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows),
-.card .sched-grid .sched-list { margin-left: -22px; margin-right: -22px; }
-.card > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows):last-child { margin-bottom: -20px; }
-.card > .vrows { border-top: 1px solid var(--line); }
+.card:not(.flush) > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows) { margin-left: -22px; margin-right: -22px; }
+.card:not(.flush) > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows):last-child { margin-bottom: -20px; }
 .up-next a, .sched-list a, .shorts-list a { border-radius: 0; margin: 0; padding: 11px 22px; border-top: 1px solid var(--line); }
 .up-next li:first-child a, .sched-list li:first-child a, .shorts-list li:first-child a { border-top: 1px solid var(--line); }
 .up-next a:hover, .sched-list a:hover, .shorts-list a:hover { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
@@ -1156,7 +1154,6 @@ body.hosted:has(#verify-banner) .sidebar { height: calc(100vh - 38px); }
 .tag-list li, .template-list li { padding-left: 2px; }
 
 @media (max-width: 760px) {
-  .card > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows) { margin-left: -22px; margin-right: -22px; }
   .due-row { grid-template-columns: 70px minmax(0, 1fr); padding: 11px 18px; }
   .page-toolbar .seg { overflow-x: auto; max-width: 100%; }
 }
