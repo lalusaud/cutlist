@@ -5,7 +5,8 @@ import { db } from './db.js';
 import { getSettings, isShort, localToday } from './schedule.js';
 import { bestMetrics, resultStats } from './metrics.js';
 import { getBrief } from './planning.js';
-import { promoProgress, syncAllPromo } from './promotion.js';
+import { addDays, promoProgress, syncAllPromo } from './promotion.js';
+import { thumbnailUrl } from './youtube.js';
 
 // Rules of thumb, not laws: what a small channel can expect. Shorts are judged on their own.
 export const BENCH = {
@@ -105,9 +106,13 @@ export function performance() {
     short: resultStats(rows.filter((r) => r.short && r.m).map((r) => r.m)),
   };
 
+  // Promotion posts ticked off in the last seven days, across every video.
+  const doneThisWeek = db.prepare("SELECT COUNT(*) AS n FROM promo_tasks WHERE state = 'done' AND date(done_at, 'localtime') >= ?").get(addDays(today, -6)).n;
+
   return {
     today,
     bench: BENCH,
+    done_this_week: doneThisWeek,
     channel,
     videos: rows.map(({ v, short, m }) => {
       const daysLive = v.publish_date ? Math.max(0, daysBetween(v.publish_date, today)) : 0;
@@ -119,7 +124,7 @@ export function performance() {
       const advice = adviceFor({ m, short, daysLive, median: med, shorts, promo, brief: getBrief(v.id) });
       const fixes = advice.filter((a) => a.level === 'fix').length;
       return {
-        id: v.id, slug: v.slug, title: v.title, publish_date: v.publish_date, days_live: daysLive, is_short: short,
+        id: v.id, slug: v.slug, title: v.title, thumbnail_url: thumbnailUrl(v), publish_date: v.publish_date, days_live: daysLive, is_short: short,
         metrics: m ? { period: m.period, views: m.views, impressions: m.impressions, ctr: m.ctr, avd: m.avd, apv: m.apv, subs: m.subs, comments: m.comments, likes: m.likes } : null,
         vs_median: med && m?.views != null ? Number((m.views / med).toFixed(2)) : null,
         shorts, promo, advice,

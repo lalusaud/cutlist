@@ -3,7 +3,7 @@
 // the date moves every open task with it.
 import { db, registerSchema } from './db.js';
 import { getSettings, isShort, localToday } from './schedule.js';
-import { isConnected, checkpointWindow } from './youtube.js';
+import { isConnected, checkpointWindow, thumbnailUrl } from './youtube.js';
 import { METRIC_FIELDS } from './metrics.js';
 
 export const PLATFORMS = {
@@ -158,7 +158,7 @@ export function dueItems({ until = null } = {}) {
   const autoPull = isConnected();
   const shortsCount = db.prepare('SELECT COUNT(*) AS n FROM videos WHERE parent_id = ?');
   const metricRow = db.prepare('SELECT * FROM video_metrics WHERE video_id = ? AND period = ?');
-  const ref = (v) => ({ video_id: v.id, slug: v.slug, video_title: v.title, is_short: videoIsShort(v.id, settings) });
+  const ref = (v) => ({ video_id: v.id, slug: v.slug, video_title: v.title, is_short: videoIsShort(v.id, settings), thumbnail_url: thumbnailUrl(v) });
 
   for (const v of videos) {
     const short = videoIsShort(v.id, settings);

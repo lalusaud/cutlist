@@ -126,7 +126,7 @@ const thumbRow = db.prepare('SELECT * FROM youtube_thumbs WHERE video_id = ?');
 const thumbDir = () => { const d = join(dataDir(), 'thumbnails'); mkdirSync(d, { recursive: true }); return d; };
 const thumbFile = (videoId) => join(thumbDir(), `${Number(videoId)}.jpg`);
 
-function thumbnailUrl(video) {
+export function thumbnailUrl(video) {
   if (!video.youtube_id) return null;
   const t = thumbRow.get(video.id);
   return t && t.size && t.youtube_id === video.youtube_id ? `/api/videos/${video.id}/thumbnail?v=${t.changed_at}` : null;

@@ -2392,70 +2392,198 @@ async function refreshDueBadge() {
   } catch { /* the badge is a nicety */ }
 }
 
-const metricPill = (label, value, cls = '') => value == null || value === '—' ? '' : `<span class="mpill ${cls}"><small>${esc(label)}</small>${esc(value)}</span>`;
-const levelClass = (v, low, good, higherIsBetter = true) => v == null || low == null ? ''
-  : higherIsBetter ? (v < low ? 'bad' : good != null && v >= good ? 'good' : '') : '';
-
 function adviceList(advice) {
   if (!advice.length) return '<p class="muted">Nothing to fix right now.</p>';
   return `<ul class="advice">${advice.map((a) => `<li class="adv-${a.level}">
     <span class="adv-tag">${esc(LEVEL_LABEL[a.level])} · ${esc(a.area)}</span><span>${esc(a.text)}</span></li>`).join('')}</ul>`;
 }
 
-function perfCard(p, bench) {
+const levelClass = (v, low, good, higherIsBetter = true) => v == null || low == null ? ''
+  : higherIsBetter ? (v < low ? 'bad' : good != null && v >= good ? 'good' : '') : '';
+
+const VERDICT_CLASS = { 'On track': 'ok', 'Needs work': 'warn', 'No numbers': 'warn', 'Too early': '' };
+const growThumb = (v, cls = 'gr-thumb') => v.thumbnail_url
+  ? `<img class="${cls}" src="${esc(v.thumbnail_url)}" alt="" loading="lazy" />`
+  : `<span class="${cls} none">${icon(v.is_short ? 'scissors' : 'play')}</span>`;
+
+// Due items, one group per video in the order the first of each is due.
+function dueGroups(items) {
+  const groups = new Map();
+  for (const i of items) {
+    if (!groups.has(i.video_id)) groups.set(i.video_id, { id: i.video_id, slug: i.slug, title: i.video_title, is_short: i.is_short, thumbnail_url: i.thumbnail_url, items: [] });
+    groups.get(i.video_id).items.push(i);
+  }
+  return [...groups.values()];
+}
+
+function dueGroup(gr) {
+  const late = gr.items.filter((i) => i.overdue).length;
+  const href = videoHref({ slug: gr.slug, id: gr.id });
+  return `<section class="gr-group">
+    <header class="gr-group-head">
+      <a href="${href}" tabindex="-1" aria-hidden="true">${growThumb(gr, 'gr-thumb sm')}</a>
+      <a class="gr-group-title" href="${href}">${gr.is_short ? '<span class="short-badge">S</span>' : ''}<span>${esc(gr.title)}</span></a>
+      ${late ? `<span class="badge late">${late} late</span>` : ''}
+      <span class="count">${gr.items.length} to do</span>
+    </header>
+    <ul class="due-list">${gr.items.map((i) => dueRow(i, { showVideo: false })).join('')}</ul>
+  </section>`;
+}
+
+// One row per published video in the table; a click opens its advice underneath.
+function growthRow(p, bench) {
   const b = bench[p.is_short ? 'short' : 'long'];
-  const m = p.metrics;
-  const verdictCls = { 'On track': 'ok', 'Needs work': 'warn', 'No numbers': 'warn', 'Too early': '' }[p.verdict] || '';
-  return `<article class="perf">
-    <div class="perf-head">
-      <a class="title-link" href="${videoHref(p)}">${p.is_short ? '<span class="short-badge">S</span>' : ''}${esc(p.title)}</a>
-      <span class="badge ${verdictCls}">${esc(p.verdict)}</span>
-    </div>
-    <div class="muted small">Published ${p.publish_date ? esc(fmtDate(p.publish_date)) : '—'} · ${p.days_live} day${p.days_live === 1 ? '' : 's'} live
-      ${m ? ` · numbers from the ${esc(m.period)} checkpoint` : ''}</div>
-    ${m ? `<div class="mpills">
-      ${metricPill('Views', num(m.views))}
-      ${p.vs_median != null ? metricPill('vs usual', `${num(p.vs_median, 1)}×`, p.vs_median >= 1.2 ? 'good' : p.vs_median <= 0.6 ? 'bad' : '') : ''}
-      ${metricPill('Impressions', num(m.impressions))}
-      ${p.is_short ? '' : metricPill('CTR', m.ctr != null ? `${num(m.ctr, 1)}%` : null, levelClass(m.ctr, b.ctrLow, b.ctrGood))}
-      ${metricPill('% viewed', m.apv != null ? `${num(m.apv)}%` : null, levelClass(m.apv, b.apvLow, b.apvGood))}
-      ${metricPill('Avg. view', m.avd != null ? `${num(m.avd, 2)} min` : null)}
-      ${metricPill('Subs', num(m.subs))}
-      ${metricPill('Likes', num(m.likes))}
-    </div>` : ''}
-    <div class="perf-meta">
-      ${p.is_short ? '' : p.shorts.skipped ? `<span class="prep">${icon('scissors')}Shorts skipped</span>` : `<span class="prep ${p.shorts.have >= p.shorts.want ? 'ok' : 'warn'}">${icon('scissors')}${p.shorts.have}/${p.shorts.want} Shorts</span>`}
-      ${p.promo.total ? `<span class="prep ${p.promo.overdue ? 'warn' : p.promo.done === p.promo.total ? 'ok' : ''}">${icon('megaphone')}${p.promo.done}/${p.promo.total} posts${p.promo.overdue ? ` · ${p.promo.overdue} late` : ''}</span>` : ''}
-    </div>
-    ${adviceList(p.advice)}
-  </article>`;
+  const m = p.metrics || {};
+  const cell = (v, cls = '') => `<td class="n ${cls}">${v == null ? '<span class="muted">—</span>' : esc(v)}</td>`;
+  const pct = (v, dp = 0) => (v == null ? null : `${num(v, dp)}%`);
+  const shorts = p.is_short ? '<span class="muted">—</span>'
+    : p.shorts.skipped ? '<span class="muted">skipped</span>'
+    : `<span class="prep ${p.shorts.have >= p.shorts.want ? 'ok' : 'warn'}">${p.shorts.have}/${p.shorts.want}</span>`;
+  const posts = !p.promo.total ? '<span class="muted">—</span>'
+    : `<span class="prep ${p.promo.overdue ? 'warn' : p.promo.done === p.promo.total ? 'ok' : ''}" title="${p.promo.overdue ? `${p.promo.overdue} late` : ''}">${p.promo.done}/${p.promo.total}${p.promo.overdue ? ` · ${p.promo.overdue} late` : ''}</span>`;
+  // Late posts already show in the Posts column and the to-do list above.
+  const advice = p.advice.filter((a) => a.area !== 'Promotion');
+  const fixes = advice.filter((a) => a.level === 'fix').length;
+  return `<tr class="gr-row" data-gr-row="${p.id}">
+      <td class="gr-video">
+        <a href="${videoHref(p)}" tabindex="-1" aria-hidden="true">${growThumb(p)}</a>
+        <div><a class="title-link" href="${videoHref(p)}">${p.is_short ? '<span class="short-badge">S</span>' : ''}${esc(p.title)}</a>
+          <div class="muted small">${p.publish_date ? esc(fmtDate(p.publish_date, { day: 'numeric', month: 'short' })) : '—'} · ${p.days_live}d live${p.metrics ? ` · ${esc(p.metrics.period)}` : ''}</div></div>
+      </td>
+      ${cell(m.views != null ? num(m.views) : null)}
+      ${cell(p.vs_median != null ? `${num(p.vs_median, 1)}×` : null, p.vs_median == null ? '' : p.vs_median >= 1.2 ? 'good' : p.vs_median <= 0.6 ? 'bad' : '')}
+      ${cell(m.impressions != null ? num(m.impressions) : null)}
+      ${p.is_short ? cell(null) : cell(pct(m.ctr, 1), levelClass(m.ctr, b.ctrLow, b.ctrGood))}
+      ${cell(pct(m.apv), levelClass(m.apv, b.apvLow, b.apvGood))}
+      ${cell(m.subs != null ? num(m.subs) : null)}
+      <td class="n">${shorts}</td>
+      <td class="n">${posts}</td>
+      <td><span class="badge ${VERDICT_CLASS[p.verdict] || ''}">${esc(p.verdict)}</span></td>
+      <td class="gr-toggle-cell"><button class="icon-action gr-toggle" data-gr-toggle aria-expanded="false" aria-label="Show advice for ${esc(p.title)}" title="${fixes ? `${fixes} to fix` : 'Advice'}">
+        ${fixes ? `<span class="gr-fixes">${fixes}</span>` : ''}${icon('chevron')}</button></td>
+    </tr>
+    <tr class="gr-advice" hidden><td colspan="11">${adviceList(advice)}</td></tr>`;
+}
+
+function growthTable(videos, g, type) {
+  const head = `<thead><tr><th>Video</th><th class="n">Views</th><th class="n" title="Views compared with your usual for this kind">vs usual</th>
+    <th class="n">Impr.</th><th class="n">CTR</th><th class="n">% viewed</th><th class="n">Subs</th><th class="n">Shorts</th><th class="n">Posts</th><th>Verdict</th><th></th></tr></thead>`;
+  const kind = (short) => videos.filter((v) => v.is_short === short);
+  const body = (label, rows) => !rows.length ? '' : `<tbody>
+    ${type === 'all' ? `<tr class="gr-kind"><th colspan="11">${label} <span class="count">${rows.length}</span></th></tr>` : ''}
+    ${rows.map((p) => growthRow(p, g.bench)).join('')}</tbody>`;
+  return `<section class="card flush gr-table-card">
+    <div class="vd-card-head"><h2>${icon('trending')}How each video is doing <span class="count">${videos.length}</span></h2><a class="link" href="/analytics">Analytics ${icon('arrowRight')}</a></div>
+    ${videos.length ? `<div class="gr-scroll"><table class="gr-table">${head}${body('Videos', kind(false))}${body('Shorts', kind(true))}</table></div>
+      <p class="muted small-note gr-foot">Numbers from each video's Results. Impressions, CTR and % viewed come from YouTube Studio; with them the advice can tell a thumbnail problem from a hook or reach problem. "vs usual" starts once three videos of a kind are logged.</p>`
+      : '<p class="cal-empty">Nothing published yet.</p>'}
+  </section>`;
+}
+
+function growthSide({ nowItems, later, videos, g }) {
+  const late = nowItems.filter((i) => i.overdue).length;
+  const today = nowItems.length - late;
+  const posts = videos.reduce((a, v) => ({ done: a.done + v.promo.done, total: a.total + v.promo.total }), { done: 0, total: 0 });
+  const stat = (n, label, cls = '') => `<div class="gr-stat ${cls}"><strong>${n}</strong><span>${label}</span></div>`;
+
+  // Open posts in the next 14 days, by platform.
+  const byPlat = {};
+  for (const i of [...nowItems, ...later]) if (i.kind === 'promo' && i.platform) (byPlat[i.platform] ||= { name: i.platform_name, n: 0 }).n++;
+  const plats = Object.entries(byPlat).sort((a, b) => b[1].n - a[1].n);
+
+  // Videos with the most to fix first.
+  const needy = videos
+    .map((v) => ({ v, fixes: v.advice.filter((a) => a.level === 'fix' && a.area !== 'Promotion') }))
+    .filter((x) => x.fixes.length)
+    .sort((a, b) => b.fixes.length - a.fixes.length)
+    .slice(0, 5);
+
+  return `<aside class="cal-side gr-side">
+    <section class="card flush">
+      <div class="vd-card-head"><h2>At a glance</h2></div>
+      <div class="gr-stats">
+        ${stat(late, 'late', late ? 'bad' : '')}
+        ${stat(today, 'due today', today ? 'soon' : '')}
+        ${stat(later.length, 'next 14 days')}
+        ${stat(g.done_this_week, 'posts done this week', g.done_this_week ? 'good' : '')}
+      </div>
+      ${posts.total ? `<div class="cal-meters"><div class="meter">
+        <div class="meter-top"><span>Promotion posts</span><strong>${posts.done}<span class="muted">/${posts.total}</span></strong></div>
+        <div class="bar"><i style="width:${(posts.done / posts.total) * 100}%;background:${posts.done >= posts.total ? '#10b981' : 'var(--accent)'}"></i></div></div></div>` : ''}
+    </section>
+    ${plats.length ? `<section class="card flush">
+      <div class="vd-card-head"><h2>${icon('megaphone')}Where to post</h2><span class="count">14 days</span></div>
+      <ul class="gr-plats">${plats.map(([k, p]) => `<li>${platformChip(k, p.name)}<span class="n">${p.n}</span></li>`).join('')}</ul>
+    </section>` : ''}
+    ${needy.length ? `<section class="card flush">
+      <div class="vd-card-head"><h2>${icon('alert')}Needs a fix</h2></div>
+      <ul class="gr-needy">${needy.map(({ v, fixes }) => `<li><a href="${videoHref(v)}">
+        <span class="t">${v.is_short ? '<span class="short-badge">S</span>' : ''}${esc(v.title)}</span>
+        <span class="muted small">${fixes.map((a) => esc(a.area)).join(' · ')}</span></a></li>`).join('')}</ul>
+    </section>` : `<section class="card flush"><p class="cal-empty ok-line">${icon('checkCircle')} Nothing to fix on your published videos.</p></section>`}
+  </aside>`;
 }
 
 async function renderGrowth() {
+  const f = filtersFromAddress();
+  const type = ['long', 'short'].includes(f.type) ? f.type : 'all';
   const [due, soon, g] = await Promise.all([api('/due'), api('/due?days=14'), api('/growth')]);
-  const later = soon.items.filter((i) => i.due > due.today);
-  const kinds = (k) => g.videos.filter((v) => v.is_short === k);
+  const ofType = (x) => type === 'all' || (type === 'short') === !!x.is_short;
+  const nowItems = due.items.filter(ofType);
+  const later = soon.items.filter((i) => i.due > due.today && ofType(i));
+  const videos = g.videos.filter(ofType);
+  // With nothing due now, open on what is coming instead of an empty list.
+  const when = f.when === 'soon' || f.when === 'now' ? f.when : nowItems.length || !later.length ? 'now' : 'soon';
+  const items = when === 'now' ? nowItems : later;
+
+  const link = (changes) => {
+    const p = new URLSearchParams({ when: f.when || '', type, ...changes });
+    for (const [k, v] of [...p]) if (!v || (k === 'type' && v === 'all')) p.delete(k);
+    return `/growth${p.size ? `?${p}` : ''}`;
+  };
+  const seg = (label, key, opts, cur) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([k, text]) =>
+    `<a href="${link({ [key]: k })}" ${k === cur ? ' aria-current="page"' : ''}>${text}</a>`).join('')}</div>`;
+  const late = nowItems.filter((i) => i.overdue).length;
+
   view.innerHTML = `
     <header class="page-head">
-      <div><h1>Growth</h1><p class="sub">${pageSummary([
-        due.items.length ? `${due.items.length} due today or late` : 'Nothing due today',
+      <div><h1>Growth</h1><p class="sub"><span>${[
+        late ? `<strong class="late">${late} late</strong>` : '',
+        nowItems.length - late ? `${nowItems.length - late} due today` : late ? '' : 'Nothing due today',
         later.length ? `${later.length} in the next 14 days` : '',
-        g.videos.length ? `${g.videos.length} published to review` : '',
-      ])}</p></div>
+        videos.length ? `${videos.length} published to review` : '',
+      ].filter(Boolean).join(' · ')}</span></p></div>
       <button class="btn ghost" data-check-reminders>${icon('bell')}Remind me now</button>
     </header>
-    ${due.items.length ? dueCard(due.items, { title: 'Due today or late', more: false })
-      : `<section class="card"><p class="sched-ok">${icon('checkCircle')} Nothing due today. Next up is below.</p></section>`}
-    ${later.length ? `<section class="card"><div class="card-head"><h2>${icon('calendar')}Next 14 days <span class="count">${later.length}</span></h2></div>
-      <ul class="due-list">${later.map((i) => dueRow(i)).join('')}</ul></section>` : ''}
-    <section class="card">
-      <div class="card-head"><h2>${icon('trending')}How each video is doing</h2><a href="/analytics">Analytics ${icon('arrowRight')}</a></div>
-      <p class="muted small-note">From the numbers in each video's Results. Impressions, CTR and % viewed come from YouTube Studio; with them the advice can tell a thumbnail problem from a hook or reach problem. Comparisons with your usual views start once three videos of a kind are logged.</p>
-      ${g.videos.length ? `
-        ${kinds(false).length ? `<h3 class="perf-group">Videos</h3><div class="perf-grid">${kinds(false).map((p) => perfCard(p, g.bench)).join('')}</div>` : ''}
-        ${kinds(true).length ? `<h3 class="perf-group">Shorts</h3><div class="perf-grid">${kinds(true).map((p) => perfCard(p, g.bench)).join('')}</div>` : ''}`
-        : '<p class="muted">Nothing published yet.</p>'}
-    </section>`;
+    <div class="cal-toolbar">
+      ${seg('When', 'when', [['now', `Due now <span class="n">${nowItems.length}</span>`], ['soon', `Next 14 days <span class="n">${later.length}</span>`]], when)}
+      <span class="grow"></span>
+      ${seg('Type', 'type', [['all', 'All'], ['long', 'Videos'], ['short', 'Shorts']], type)}
+    </div>
+    <div class="cal-layout gr-layout">
+      <div class="cal-main">
+        <section class="card flush gr-todo">
+          ${items.length ? dueGroups(items).map(dueGroup).join('')
+            : when === 'now'
+              ? `<p class="cal-empty ok-line">${icon('checkCircle')} Nothing due today or late.${later.length ? ` <a href="${link({ when: 'soon' })}">See the next 14 days</a>` : ''}</p>`
+              : '<p class="cal-empty">Nothing due in the next 14 days.</p>'}
+        </section>
+      </div>
+      ${growthSide({ nowItems, later, videos, g })}
+    </div>
+    ${growthTable(videos, g, type)}`;
+
+  view.querySelectorAll('[data-gr-row]').forEach((tr) => {
+    const btn = tr.querySelector('[data-gr-toggle]');
+    const open = () => {
+      const adv = tr.nextElementSibling;
+      adv.hidden = !adv.hidden;
+      btn.setAttribute('aria-expanded', String(!adv.hidden));
+      tr.classList.toggle('open', !adv.hidden);
+    };
+    btn.addEventListener('click', open);
+    tr.addEventListener('click', (e) => { if (!e.target.closest('a, button')) open(); });
+  });
 }
 
 // ---------- promotion on a video's page ----------
