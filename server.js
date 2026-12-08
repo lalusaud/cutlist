@@ -17,7 +17,7 @@ import { parseParentId, setParent, linkFields, shortsFor, videosNeedingShorts } 
 import { parseYouTubeId, setYouTubeId, youtubeFields, registerYouTubeRoutes, handleCallback, startYouTubeSync } from './youtube.js';
 import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes } from './schedule.js';
 import { parseStrategies, setStrategies, strategyFields, scopeFor, registerStrategyRoutes } from './strategies.js';
-import { getMetrics, resultsCondition, videosNeedingResults, registerMetricsRoutes } from './metrics.js';
+import { getMetrics, videoHasNumbers, resultsCondition, videosNeedingResults, registerMetricsRoutes } from './metrics.js';
 import { syncPromo, getPromoTasks, promoProgress, registerPromotionRoutes } from './promotion.js';
 import { registerGrowthRoutes } from './growth.js';
 import { startReminders, checkReminders, showNotification } from './notify.js';
@@ -89,6 +89,7 @@ function hydrate(video) {
     folder_exists: HOSTED ? null : folderExists(video.resources_path), // the server's disk is not the creator's
     brief_complete: briefComplete(getBrief(video.id)),
     checklist_progress: checklistProgress(video.id, video.status),
+    has_numbers: video.status === 'Published' && videoHasNumbers(video.id),
     ...linkFields(video),
     ...strategyFields(video),
   };

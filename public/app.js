@@ -349,60 +349,282 @@ function filtersFromAddress() {
   return Object.fromEntries(new URLSearchParams(q));
 }
 
-async function renderVideos() {
+// The Videos page: a toolbar (type, search, filters, sort, view), status chips that filter,
+// then either rows grouped by stage or a board with a column per status. The server filters
+// by search, tag, style, strategy and results; type, status and sorting happen here.
+const VIDEO_GROUPS = [
+  { key: 'progress', title: 'In progress', statuses: ['Scripting', 'Filming', 'Editing'] },
+  { key: 'ideas', title: 'Ideas', statuses: ['Idea'] },
+  { key: 'published', title: 'Published', statuses: ['Published'] },
+];
+const SORTS = { publish: 'Publish date', updated: 'Recently updated', title: 'Title' };
+const SERVER_FILTERS = ['q', 'tag', 'style', 'strategy', 'results'];
+let VIDEO_ROWS = [];
+const closedGroups = () => { try { return JSON.parse(localStorage.getItem('cutlist.videos.closed') || '[]'); } catch { return []; } };
+
+function videoState() {
   const f = filtersFromAddress();
+  return {
+    ...f,
+    type: ['long', 'short'].includes(f.type) ? f.type : 'all',
+    statuses: String(f.status || '').split(',').filter((x) => STATUSES.includes(x)),
+    sort: SORTS[f.sort] ? f.sort : 'publish',
+    view: f.view === 'board' ? 'board' : 'list',
+  };
+}
+
+function setVideoState(changes) {
+  const st = { ...videoState(), ...changes };
+  const p = new URLSearchParams();
+  for (const k of SERVER_FILTERS) if (st[k]) p.set(k, st[k]);
+  if (st.type !== 'all') p.set('type', st.type);
+  if (st.statuses.length) p.set('status', st.statuses.join(','));
+  if (st.sort !== 'publish') p.set('sort', st.sort);
+  if (st.view !== 'list') p.set('view', st.view);
+  history.replaceState(null, '', `/videos${p.size ? '?' + p : ''}`);
+}
+
+async function renderVideos() {
+  const st = videoState();
+  const extra = ['tag', 'style', 'strategy', 'results'].filter((k) => st[k]).length;
   view.innerHTML = `
     <header class="page-head">
-      <div><h1>Videos</h1><p class="sub">Every video project, its files, tags and styles.</p></div>
+      <div><h1>Videos</h1><p class="sub" id="videos-summary">&nbsp;</p></div>
       <button class="btn primary" data-new-video>${icon('plus')}New video</button>
     </header>
-    <form class="filters" id="filters">
-      <input type="search" name="q" placeholder="Search title or folder…" value="${esc(f.q)}" />
-      <select name="status"><option value="">All statuses</option>
-        ${STATUSES.map((s) => `<option ${f.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
-      <select name="tag"><option value="">All tags</option>
-        ${TAGS.map((t) => `<option value="${t.id}" ${String(t.id) === f.tag ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
-      <select name="style"><option value="">All styles</option>
+    <div class="vtoolbar">
+      <div class="seg" role="group" aria-label="Type" id="type-seg"></div>
+      <label class="vsearch">${icon('search')}<input type="search" id="v-q" aria-label="Search videos" placeholder="Search titles or folders" value="${esc(st.q)}" /></label>
+      <button type="button" class="btn ghost vfilter-btn" id="v-filters-btn" aria-expanded="${extra ? 'true' : 'false'}" aria-controls="v-filters">
+        ${icon('filter')}Filters${extra ? `<span class="vcount">${extra}</span>` : ''}</button>
+      <label class="vsort">Sort <select id="v-sort" aria-label="Sort by">
+        ${Object.entries(SORTS).map(([k, label]) => `<option value="${k}" ${st.sort === k ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <div class="seg" role="group" aria-label="View">
+        <button type="button" data-view="list" aria-label="List" title="List" aria-pressed="${st.view === 'list'}">${icon('list')}</button>
+        <button type="button" data-view="board" aria-label="Board" title="Board" aria-pressed="${st.view === 'board'}">${icon('board')}</button>
+      </div>
+    </div>
+    <form class="vfilters" id="v-filters" ${extra ? '' : 'hidden'}>
+      <label>Tag <select name="tag"><option value="">Any tag</option>
+        ${TAGS.map((t) => `<option value="${t.id}" ${String(t.id) === st.tag ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+      <label>Style <select name="style"><option value="">Any style</option>
         ${groupStyles(STYLES).filter((grp) => grp.items.length).map((grp) => `<optgroup label="${grp.label}">
-          ${grp.items.map((s) => `<option value="${s.id}" ${String(s.id) === f.style ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`).join('')}</select>
-      <select name="strategy"><option value="">All strategies</option>
-        ${STRATEGIES.map((s) => `<option value="${s.id}" ${String(s.id) === f.strategy ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-      ${RESULTS_LABELS[f.results] ? `<button type="button" class="chip an-chip" data-clear-results title="Remove this filter">
-        ${esc(RESULTS_LABELS[f.results])} ${icon('x')}</button>` : ''}
+          ${grp.items.map((x) => `<option value="${x.id}" ${String(x.id) === st.style ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <label>Strategy <select name="strategy"><option value="">Any strategy</option>
+        ${STRATEGIES.map((x) => `<option value="${x.id}" ${String(x.id) === st.strategy ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label>Numbers <select name="results"><option value="">Any</option>
+        ${Object.entries(RESULTS_LABELS).map(([k, label]) => `<option value="${k}" ${st.results === k ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
     </form>
-    <section class="card flush" id="video-list"></section>`;
+    <div class="vstatus" role="group" aria-label="Status" id="v-status"></div>
+    <div id="video-list"></div>`;
 
-  const form = $('#filters');
   let t;
-  const apply = () => {
-    const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
-    history.replaceState(null, '', `/videos${params.size ? '?' + params : ''}`);
-    loadVideoList(params);
-  };
-  form.addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(apply, e.target.type === 'search' ? 200 : 0); });
-  form.addEventListener('submit', (e) => e.preventDefault());
-  // The results filter lives in the address only, so clearing it is a click, not a select.
-  form.addEventListener('click', (e) => {
-    if (!e.target.closest('[data-clear-results]')) return;
-    const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
-    params.delete('results');
-    history.replaceState(null, '', `/videos${params.size ? '?' + params : ''}`);
-    e.target.closest('[data-clear-results]').remove();
-    loadVideoList(params);
+  $('#v-q').addEventListener('input', (e) => {
+    clearTimeout(t);
+    t = setTimeout(() => { setVideoState({ q: e.target.value.trim() }); loadVideoList(); }, 200);
   });
-  await loadVideoList(new URLSearchParams(Object.entries(f).filter(([, v]) => v)));
+  $('#v-sort').addEventListener('change', (e) => { setVideoState({ sort: e.target.value }); drawVideos(); });
+  $('#v-filters').addEventListener('change', (e) => { setVideoState({ [e.target.name]: e.target.value }); renderVideos(); });
+  $('#v-filters-btn').addEventListener('click', (e) => {
+    const panel = $('#v-filters');
+    panel.hidden = !panel.hidden;
+    e.currentTarget.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  view.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => { setVideoState({ view: b.dataset.view }); renderVideos(); }));
+  await loadVideoList();
 }
 
-async function loadVideoList(params) {
-  const videos = await api(`/videos?${params}`);
-  const list = $('#video-list');
-  if (!list) return;
-  const filtered = [...params.keys()].length > 0;
-  list.innerHTML = videos.length
-    ? videoTable(videos)
-    : `<div class="empty">${icon(filtered ? 'search' : 'sparkles', 'empty-ic')}<p>${filtered ? 'No videos match these filters.' : 'No videos yet.'}</p>
-       ${filtered ? '' : `<button class="btn primary" data-new-video>${icon('plus')}Create your first video</button>`}</div>`;
+async function loadVideoList() {
+  const st = videoState();
+  const p = new URLSearchParams();
+  for (const k of SERVER_FILTERS) if (st[k]) p.set(k, st[k]);
+  const videos = await api(`/videos?${p}`);
+  if (!$('#video-list')) return;
+  VIDEO_ROWS = videos;
+  drawVideos();
 }
+
+// Sort within a group: the next to go out first, the latest published first, ideas by date with undated last.
+function sortVideos(list, sort, groupKey) {
+  const by = {
+    title: (a, b) => a.title.localeCompare(b.title),
+    updated: (a, b) => String(b.updated_at).localeCompare(String(a.updated_at)),
+    publish: (a, b) => {
+      if (!a.publish_date || !b.publish_date) return a.publish_date ? -1 : b.publish_date ? 1 : a.title.localeCompare(b.title);
+      return groupKey === 'published' ? b.publish_date.localeCompare(a.publish_date) : a.publish_date.localeCompare(b.publish_date);
+    },
+  };
+  return [...list].sort(by[sort]);
+}
+
+function drawVideos() {
+  const st = videoState();
+  const all = VIDEO_ROWS;
+  const ofType = all.filter((v) => st.type === 'all' || (st.type === 'short') === !!v.is_short);
+  const shown = ofType.filter((v) => !st.statuses.length || st.statuses.includes(v.status));
+  const filtered = SERVER_FILTERS.some((k) => st[k]) || st.type !== 'all' || st.statuses.length > 0;
+
+  const inProgress = all.filter((v) => ['Scripting', 'Filming', 'Editing'].includes(v.status)).length;
+  const next = all.filter((v) => v.status !== 'Published' && v.publish_date && daysFromToday(v.publish_date) >= 0)
+    .sort((a, b) => a.publish_date.localeCompare(b.publish_date))[0];
+  $('#videos-summary').textContent = filtered && !all.length ? 'No videos match these filters.'
+    : [`${all.length} video${all.length === 1 ? '' : 's'}`, inProgress ? `${inProgress} in progress` : '',
+      next ? `next goes out ${relDay(next.publish_date).toLowerCase()}` : ''].filter(Boolean).join(' · ');
+
+  const count = (fn) => all.filter(fn).length;
+  $('#type-seg').innerHTML = [['all', 'All', all.length], ['long', 'Videos', count((v) => !v.is_short)], ['short', 'Shorts', count((v) => v.is_short)]]
+    .map(([k, label, n]) => `<button type="button" data-type="${k}" aria-pressed="${st.type === k}">${label} <span class="n">${n}</span></button>`).join('');
+  $('#v-status').innerHTML = STATUSES.map((s) => {
+    const on = st.statuses.includes(s);
+    return `<button type="button" class="vchip ${STATUS_CLASS[s]}" data-status="${esc(s)}" aria-pressed="${on}"><span class="dot"></span>${esc(s)}<span class="n">${ofType.filter((v) => v.status === s).length}</span></button>`;
+  }).join('') + (st.statuses.length ? '<button type="button" class="link vclear" data-status-clear>Clear</button>' : '');
+
+  const list = $('#video-list');
+  if (!shown.length) {
+    list.innerHTML = `<div class="empty card">${icon(filtered ? 'search' : 'sparkles', 'empty-ic')}<p>${filtered ? 'No videos match these filters.' : 'No videos yet.'}</p>
+      ${filtered ? '<button type="button" class="btn ghost" data-clear-video-filters>Clear filters</button>' : `<button class="btn primary" data-new-video>${icon('plus')}Create your first video</button>`}</div>`;
+    return;
+  }
+  list.innerHTML = st.view === 'board' ? videoBoard(shown, st) : videoGroups(shown, st);
+}
+
+function videoGroups(videos, st) {
+  const closed = closedGroups();
+  return VIDEO_GROUPS.map((g) => {
+    const rows = sortVideos(videos.filter((v) => g.statuses.includes(v.status)), st.sort, g.key);
+    if (!rows.length) return '';
+    const open = !closed.includes(g.key);
+    return `<section class="card flush vgroup">
+      <h2><button type="button" class="vgroup-head" data-group="${g.key}" aria-expanded="${open}">
+        ${icon('chevron')}<span>${g.title}</span><span class="n">${rows.length}</span></button></h2>
+      ${open ? `<ul class="vrows">${rows.map(videoRow).join('')}</ul>` : ''}
+    </section>`;
+  }).join('');
+}
+
+// A long title up to its colon or dash, for the line under a Short's title.
+const shortTitle = (t) => (t.length > 32 ? t.split(/\s*[:—–]\s*/)[0] : t);
+
+// Tags other than the one that marks a Short (the row's icon already says that).
+const rowTags = (v) => v.tags.filter((t) => t.id !== SETTINGS.shorts_tag_id);
+
+function videoRow(v) {
+  const tags = rowTags(v);
+  const sub = [
+    v.is_short ? (v.parent ? `Short for <a href="${videoHref(v.parent)}" title="${esc(v.parent.title)}">${esc(shortTitle(v.parent.title))}</a>` : '<span class="warn">Short, not linked to a video</span>') : '',
+    [v.strategy, v.strategy2].filter(Boolean).map((x) => esc(x.name)).join(' · '),
+    !v.is_short && v.shorts_count ? `${v.shorts_count} Short${v.shorts_count === 1 ? '' : 's'}` : '',
+  ].filter(Boolean).join(' · ');
+  return `<li class="vrow${v.status === 'Published' ? ' is-published' : ''}">
+    <span class="vtile ${v.is_short ? 'short' : 'long'}" title="${v.is_short ? 'Short' : 'Video'}">${icon(v.is_short ? 'phone' : 'video')}</span>
+    <div class="vrow-body">
+      <a class="vrow-title" href="${videoHref(v)}">${esc(v.title)}</a>
+      <div class="vrow-meta">${statusPill(v.status)}
+        ${tags.slice(0, 2).map((x) => `<span class="vtag" style="--c:${esc(x.color)}">${esc(x.name)}</span>`).join('')}${tags.length > 2 ? `<span class="muted">+${tags.length - 2}</span>` : ''}
+        ${sub ? `<span class="vrow-sub">${sub}</span>` : ''}</div>
+    </div>
+    ${dateCell(v)}
+    ${readyCell(v)}
+    ${rowMenu(v)}
+  </li>`;
+}
+
+function dateCell(v) {
+  if (!v.publish_date) return '<div class="vdate"><span class="muted">No date</span></div>';
+  const d = daysFromToday(v.publish_date);
+  const pub = v.status === 'Published';
+  const main = d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : fmtDate(v.publish_date, pub ? { day: 'numeric', month: 'short' } : undefined);
+  const sub = pub ? (d === 0 ? 'Published today' : d === -1 ? 'Published yesterday' : d < 0 ? `Published ${-d} days ago` : 'Scheduled')
+    : v.overdue ? `${-d} day${d === -1 ? '' : 's'} late` : d <= 1 ? fmtDate(v.publish_date, { weekday: 'long' }) : `In ${d} days`;
+  const cls = v.overdue ? 'late' : !pub && d <= 1 ? 'soon' : '';
+  return `<div class="vdate ${cls}"><strong>${main}</strong><span>${sub}</span></div>`;
+}
+
+function readyCell(v) {
+  const flag = (text, cls = 'warn', ic = 'alert') => `<div class="vready"><span class="vflag ${cls}">${icon(ic)}${esc(text)}</span></div>`;
+  if (v.status === 'Published') return v.has_numbers ? flag('Numbers logged', 'ok', 'check') : flag('Waiting for numbers', 'muted', 'chart');
+  if (v.scope_missing.length) return flag(v.scope_missing[0]);
+  if (!v.brief_complete) return flag('Finish the brief');
+  const p = v.checklist_progress;
+  if (!p.stage_total) return '<div class="vready"><span class="muted small">No checklist</span></div>';
+  return `<div class="vready" title="Checklist for the ${esc(v.status)} stage">
+    <div class="vbar-label"><span>${esc(v.status)}</span><strong>${p.stage_done}/${p.stage_total}</strong></div>
+    <div class="vbar"><span style="width:${Math.round((p.stage_done / p.stage_total) * 100)}%"></span></div></div>`;
+}
+
+function rowMenu(v) {
+  const folder = v.resources_path && !HOSTED_UI;
+  return `<div class="vmenu-wrap">
+    <button type="button" class="vmore" data-row-menu aria-haspopup="menu" aria-expanded="false" aria-label="More for ${esc(v.title)}">${icon('more')}</button>
+    <div class="vmenu" role="menu" hidden>
+      <button type="button" role="menuitem" data-edit-video="${v.id}">${icon('edit')}Edit details</button>
+      ${folder ? `<button type="button" role="menuitem" data-open-folder="${v.id}" ${v.folder_exists ? '' : 'disabled title="Folder not found on this computer"'}>${icon('folder')}Open folder</button>` : ''}
+      ${v.is_short ? '' : `<button type="button" role="menuitem" data-new-short-for="${v.id}" data-short-title="${esc(v.title)}">${icon('scissors')}Add a Short</button>`}
+      <hr />
+      <button type="button" role="menuitem" class="danger" data-delete-video="${v.id}">${icon('trash')}Delete</button>
+    </div>
+  </div>`;
+}
+
+function videoBoard(videos, st) {
+  return `<div class="vboard-scroll"><div class="vboard">${STATUSES.map((s) => {
+    const cards = sortVideos(videos.filter((v) => v.status === s), st.sort, s === 'Published' ? 'published' : '');
+    return `<section class="vcol" aria-label="${esc(s)}">
+      <h2 class="vcol-head"><span class="vchip-dot ${STATUS_CLASS[s]}"></span>${esc(s)}<span class="n">${cards.length}</span></h2>
+      ${cards.map((v) => {
+        const p = v.checklist_progress;
+        const warn = v.status !== 'Published' && (v.scope_missing.length || !v.brief_complete);
+        return `<a class="vcard" href="${videoHref(v)}">
+          <span class="vcard-kind">${icon(v.is_short ? 'phone' : 'video')}${v.is_short ? 'Short' : 'Video'}</span>
+          <span class="vcard-title">${esc(v.title)}</span>
+          <span class="vcard-foot">
+            <span class="${v.overdue ? 'late' : ''}">${v.publish_date ? relDay(v.publish_date).replace(/^./, (c) => c.toUpperCase()) : 'No date'}</span>
+            ${warn ? `<span class="vflag warn">${icon('alert')}</span>` : v.status !== 'Published' && p.stage_total ? `<span>${p.stage_done}/${p.stage_total}</span>` : ''}
+          </span></a>`;
+      }).join('') || '<p class="vcol-empty">Nothing here</p>'}
+    </section>`;
+  }).join('')}</div></div>`;
+}
+
+// Clicks on the Videos page: type, status chips, groups, row menus.
+document.addEventListener('click', (e) => {
+  const menuBtn = e.target.closest('[data-row-menu]');
+  for (const m of document.querySelectorAll('.vmenu:not([hidden])')) {
+    if (menuBtn && m.previousElementSibling === menuBtn) continue;
+    m.hidden = true;
+    m.previousElementSibling.setAttribute('aria-expanded', 'false');
+  }
+  if (menuBtn) {
+    const m = menuBtn.nextElementSibling;
+    m.hidden = !m.hidden;
+    menuBtn.setAttribute('aria-expanded', String(!m.hidden));
+    if (!m.hidden) m.querySelector('[role=menuitem]:not([disabled])')?.focus();
+    return;
+  }
+  const el = e.target.closest('[data-type],[data-status],[data-status-clear],[data-group],[data-clear-video-filters]');
+  if (!el || !$('#video-list')) return;
+  const st = videoState();
+  const d = el.dataset;
+  if (d.type) setVideoState({ type: d.type });
+  else if (d.status) setVideoState({ statuses: st.statuses.includes(d.status) ? st.statuses.filter((x) => x !== d.status) : [...st.statuses, d.status] });
+  else if ('statusClear' in d) setVideoState({ statuses: [] });
+  else if (d.group) {
+    const closed = closedGroups();
+    localStorage.setItem('cutlist.videos.closed', JSON.stringify(closed.includes(d.group) ? closed.filter((x) => x !== d.group) : [...closed, d.group]));
+  } else if ('clearVideoFilters' in d) {
+    history.replaceState(null, '', '/videos');
+    return renderVideos();
+  }
+  drawVideos();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const open = document.querySelector('.vmenu:not([hidden])');
+  if (!open) return;
+  open.hidden = true;
+  open.previousElementSibling.setAttribute('aria-expanded', 'false');
+  open.previousElementSibling.focus();
+});
 
 // ---------- video detail ----------
 
@@ -1762,7 +1984,7 @@ document.addEventListener('click', async (e) => {
     else if ('newVideo' in d) { await loadLookups(); openVideoDialog(); }
     else if (d.newShortFor) {
       await loadLookups();
-      openVideoDialog(null, { title: `${currentVideo.title} (Short)`, tag_ids: [SETTINGS.shorts_tag_id], parent_id: Number(d.newShortFor) });
+      openVideoDialog(null, { title: `${d.shortTitle || currentVideo.title} (Short)`, tag_ids: [SETTINGS.shorts_tag_id], parent_id: Number(d.newShortFor) });
     }
     else if (d.newVideoOn) { e.preventDefault(); await loadLookups(); openVideoDialog(null, { publish_date: d.newVideoOn }); }
     else if (d.editVideo) { await loadLookups(); openVideoDialog(await api(`/videos/${d.editVideo}`)); }

@@ -30,6 +30,9 @@ const ANY_NUMBER = numbersSql();
 const loggedSql = (table) => `EXISTS (SELECT 1 FROM video_metrics m WHERE m.video_id = ${table}.id AND ${numbersSql('m')})`;
 const waitingSql = (table) => [`${table}.status = 'Published'`, `NOT ${loggedSql(table)}`];
 
+/** Whether a video has any numbers logged (for the Videos list). */
+export const videoHasNumbers = (id) => !!db.prepare(`SELECT 1 FROM videos v WHERE v.id = ? AND ${loggedSql('v')}`).get(id);
+
 // The WHERE fragments behind GET /api/videos?results=open|done.
 export const resultsCondition = (mode) =>
   mode === 'open' ? waitingSql('v') : mode === 'done' ? [loggedSql('v')] : [];
