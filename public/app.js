@@ -28,7 +28,6 @@ const HOSTED_UI = ME.mode === 'hosted';
 document.body.classList.toggle('hosted', HOSTED_UI);
 // Admins manage what everyone shares (styles, tags, strategies, AI, people). Locally, you are.
 const IS_ADMIN = !HOSTED_UI || !!ME.user?.is_admin;
-document.getElementById('nav-admin').hidden = !IS_ADMIN;
 
 let toastTimer;
 function toast(msg, kind = 'ok') {
@@ -2778,27 +2777,73 @@ function hostedAiCard(list) {
   </section>`;
 }
 
-// The sidebar's foot: who is signed in, the workspace, and signing out.
+// The profile at the foot of the sidebar: who is signed in and the workspace, with a menu for
+// Settings, Admin, switching workspace and signing out. Locally it stands for this Mac.
 function renderAccountFoot() {
-  const foot = $('.sidebar-foot');
-  if (!HOSTED_UI) return;
-  foot.classList.add('account-foot');
-  const others = ME.workspaces.filter((w) => w.id !== ME.workspace?.id);
-  foot.innerHTML = `
-    <span class="acct-ws" title="Workspace">${esc(ME.workspace?.name || 'No workspace')}</span>
-    ${others.length ? `<select class="acct-switch" aria-label="Switch workspace"><option value="">Switch to…</option>${others.map((w) => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>` : ''}
-    <span class="acct-user" title="${esc(ME.user.email)}">${esc(ME.user.email)}</span>
-    <button class="link acct-out" data-sign-out>Sign out</button>`;
-  foot.querySelector('[data-sign-out]').addEventListener('click', async () => {
+  const box = $('#profile');
+  const name = HOSTED_UI ? (ME.workspace?.name || 'No workspace') : 'This Mac';
+  const sub = HOSTED_UI ? ME.user.email : 'Local & private';
+  const initial = (HOSTED_UI ? ME.user.email : 'C').trim().charAt(0).toUpperCase();
+  const others = HOSTED_UI ? ME.workspaces.filter((w) => w.id !== ME.workspace?.id) : [];
+  box.innerHTML = `
+    <button class="profile-btn" type="button" aria-label="Account: ${esc(name)}" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu">
+      <span class="avatar" aria-hidden="true">${esc(initial)}</span>
+      <span class="profile-text"><strong title="${esc(name)}">${esc(name)}</strong><small title="${esc(sub)}">${esc(sub)}</small></span>
+      ${icon('chevron', 'profile-chev')}
+    </button>
+    <div class="profile-menu" id="profile-menu" role="menu" hidden>
+      ${HOSTED_UI ? `<div class="profile-who"><strong>${esc(name)}</strong><small>${esc(ME.user.email)}</small></div>` : ''}
+      <a href="/settings" data-nav="settings" role="menuitem">${icon('settings')}Settings</a>
+      ${IS_ADMIN ? `<a href="/admin" data-nav="admin" role="menuitem">${icon('shield')}Admin</a>` : ''}
+      ${others.length ? `<div class="profile-sep"></div><p class="profile-label">Switch workspace</p>
+        ${others.map((w) => `<button type="button" role="menuitem" data-switch-ws="${w.id}">${icon('folder')}<span>${esc(w.name)}</span></button>`).join('')}` : ''}
+      ${HOSTED_UI ? `<div class="profile-sep"></div><button type="button" role="menuitem" data-sign-out>${icon('signOut')}Sign out</button>` : ''}
+    </div>`;
+  // Keep the current page marked when the menu is redrawn (e.g. after renaming the workspace).
+  const [, first] = location.pathname.split('/');
+  box.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === first));
+
+  const btn = box.querySelector('.profile-btn');
+  const menu = box.querySelector('.profile-menu');
+  const setOpen = (open) => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  btn.addEventListener('click', () => {
+    setOpen(menu.hidden);
+    if (!menu.hidden) menu.querySelector('[role=menuitem]')?.focus();
+  });
+  // Any choice closes the menu; links still go through the router.
+  menu.addEventListener('click', (e) => { if (e.target.closest('[role=menuitem]')) setOpen(false); });
+  menu.addEventListener('keydown', (e) => {
+    const items = [...menu.querySelectorAll('[role=menuitem]')];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+    }
+  });
+  menu.querySelector('[data-sign-out]')?.addEventListener('click', async () => {
     await api('/auth/logout', { method: 'POST', body: {} }).catch(() => {});
     location.href = '/login.html';
   });
-  foot.querySelector('.acct-switch')?.addEventListener('change', async (e) => {
-    if (!e.target.value) return;
-    await api('/auth/workspace', { method: 'POST', body: { id: Number(e.target.value) } });
+  menu.querySelectorAll('[data-switch-ws]').forEach((b) => b.addEventListener('click', async () => {
+    await api('/auth/workspace', { method: 'POST', body: { id: Number(b.dataset.switchWs) } });
     location.href = '/dashboard';
-  });
+  }));
 }
+
+// Close the profile menu on a click elsewhere or Escape.
+document.addEventListener('click', (e) => {
+  const box = $('#profile');
+  if (box && !box.contains(e.target)) box.querySelector('.profile-menu')?.setAttribute('hidden', '');
+  box?.querySelector('.profile-btn')?.setAttribute('aria-expanded', String(!box.querySelector('.profile-menu')?.hidden));
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const menu = $('#profile-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  $('#profile .profile-btn').setAttribute('aria-expanded', 'false');
+  $('#profile .profile-btn').focus();
+});
 
 // A reminder to confirm the email address, until it is confirmed.
 function renderVerifyBanner() {
