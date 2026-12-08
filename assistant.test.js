@@ -37,3 +37,13 @@ test('the assistant only reads inside the allowed folder', () => {
   assert.throws(() => safePath(join(root, '..', 'secret.txt'), root), /Outside/);
   assert.throws(() => readText(join(root, 'video_1'), root), /text files/);
 });
+
+test('the assistant is told to stay on Cutlist and the channel', async () => {
+  const { systemPrompt, SCOPE } = await import('./assistant.js');
+  const prompt = systemPrompt({ vision: true });
+  assert.ok(prompt.includes(SCOPE));
+  assert.match(SCOPE, /off topic/);
+  assert.match(SCOPE, /coding/);
+  // The scope comes before the how-to, so it frames everything after it.
+  assert.ok(prompt.indexOf(SCOPE) < prompt.indexOf('How to work:'));
+});

@@ -3392,7 +3392,7 @@ async function renderAssistant(chatId) {
         ${chats.length ? `<ul id="chat-list">${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="/assistant/${c.id}" ${chat?.id === c.id ? 'aria-current="page"' : ''}>
           <span class="un-title">${esc(c.title)}</span><span class="muted small">${esc(timeAgo(c.updated_at))}${c.provider ? ` · ${esc(c.provider)}` : ''}</span></a></li>`).join('')}</ul>`
           : '<p class="muted small assist-none">No chats yet. Start one on the right.</p>'}
-        <p class="muted small assist-note">It adds videos, writes briefs, builds styles from a reference video and more. It never deletes.</p>
+        <p class="muted small assist-note">It helps only with your videos, your channel and Cutlist: it adds videos, writes briefs, builds styles from a reference video and more. It never deletes.</p>
       </aside>
       <section class="assist-chat">
         <header class="assist-chat-head">
