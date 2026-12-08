@@ -1351,89 +1351,193 @@ function publishBadge(v) {
   return `<span class="pub-date ${cls}" title="${v.overdue ? 'Past its publish date' : relDay(v.publish_date)}">${fmtDate(v.publish_date, { day: 'numeric', month: 'short' })}</span>`;
 }
 
+// The Calendar: a month grid or an agenda list (?view=agenda), filtered by type (?type=),
+// with this week's goal, what's coming up and the unscheduled videos beside it.
+// Drag a video onto a day to schedule it, or onto Not scheduled to clear its date.
+const addDays = (iso, n) => { const d = parseIso(iso); d.setDate(d.getDate() + n); return isoDate(d); };
+const mondayOf = (iso) => { const d = parseIso(iso); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDate(d); };
+
 async function renderCalendar() {
   const f = filtersFromAddress();
   const now = new Date();
   const [y, m] = (f.m || `${now.getFullYear()}-${now.getMonth() + 1}`).split('-').map(Number);
+  const type = ['long', 'short'].includes(f.type) ? f.type : 'all';
+  const mode = f.view === 'agenda' ? 'agenda' : 'month';
   const first = new Date(y, m - 1, 1, 12);
-  const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7)); // back to Monday
   const last = new Date(y, m, 0, 12);
-  const end = new Date(last); end.setDate(last.getDate() + (6 - ((last.getDay() + 6) % 7))); // on to Sunday
+  const start = mondayOf(isoDate(first));
+  const end = addDays(mondayOf(isoDate(last)), 6);
 
-  const data = await api(`/calendar?from=${isoDate(start)}&to=${isoDate(end)}`);
+  const data = await api(`/calendar?from=${start}&to=${end}`);
+  const today = data.today;
+  const soon = await api(`/calendar?from=${mondayOf(today)}&to=${addDays(today, 60)}`);
   const goal = data.settings;
+  const ofType = (v) => type === 'all' || (type === 'short') === !!v.is_short;
+  const overdue = data.overdue.filter(ofType), unscheduled = data.unscheduled.filter(ofType);
   const byDay = {};
-  for (const v of data.videos) (byDay[v.publish_date] ||= []).push(v);
+  for (const v of data.videos) if (ofType(v)) (byDay[v.publish_date] ||= []).push(v);
+  const weekCount = (videos, mon) => {
+    const inWeek = videos.filter((v) => v.publish_date >= mon && v.publish_date <= addDays(mon, 6));
+    const shorts = inWeek.filter((v) => v.is_short).length;
+    return { long: inWeek.length - shorts, shorts };
+  };
+  const goalTone = (have, want) => (!want ? '' : have >= want ? 'met' : 'short');
+
   const monthParam = (d) => `${d.getFullYear()}-${d.getMonth() + 1}`;
-  const prev = new Date(y, m - 2, 1), next = new Date(y, m, 1);
+  const link = (changes) => {
+    const p = new URLSearchParams({ m: f.m || '', type, view: mode, ...changes });
+    for (const [k, v] of [...p]) if (!v || (k === 'type' && v === 'all') || (k === 'view' && v === 'month')) p.delete(k);
+    return `/calendar${p.size ? `?${p}` : ''}`;
+  };
+  const prev = monthParam(new Date(y, m - 2, 1)), next = monthParam(new Date(y, m, 1));
+  const isThisMonth = y === now.getFullYear() && m === now.getMonth() + 1;
 
-  const item = (v) => `
-    <a class="cal-item ${STATUS_CLASS[v.status]} ${v.overdue ? 'late' : ''} ${v.status === 'Published' ? 'pub' : ''} ${v.link_warning ? 'link-warn' : ''}"
-       href="${videoHref(v)}" draggable="true" data-drag-video="${v.id}"
-       title="${esc(v.title)} · ${esc(v.status)}${v.overdue ? ' · overdue' : ''}${v.parent ? ` · promotes “${esc(v.parent.title)}”` : ''}${v.link_warning ? ` · ⚠ ${esc(v.link_warning)}` : ''}">
-      <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${v.parent ? '<span class="link-mark" aria-label="linked">↗</span>' : ''}${shortBadge(v)}</a>`;
+  // The line under the title.
+  const inMonth = data.videos.filter((v) => ofType(v) && v.publish_date.slice(0, 7) === isoDate(first).slice(0, 7));
+  const published = inMonth.filter((v) => v.status === 'Published').length;
+  const upcoming = soon.videos.filter((v) => ofType(v) && v.status !== 'Published' && v.publish_date >= today);
+  const nextUp = upcoming[0];
+  const monthName = first.toLocaleDateString(undefined, { month: 'long' });
+  const summary = [
+    `${inMonth.length} planned in ${monthName}`,
+    published ? `${published} published` : '',
+    nextUp ? `next goes out <strong class="${daysFromToday(nextUp.publish_date) <= 1 ? 'soon' : ''}">${relDay(nextUp.publish_date)}</strong>` : '',
+  ].filter(Boolean).join(' · ');
 
-  let rows = '';
-  for (let d = new Date(start); d <= end; ) {
-    let cells = '';
-    const week = [];
-    for (let i = 0; i < 7; i++, d.setDate(d.getDate() + 1)) {
-      const iso = isoDate(d);
-      const vids = byDay[iso] || [];
-      week.push(...vids);
-      cells += `<div class="cal-day ${d.getMonth() !== m - 1 ? 'other' : ''} ${iso === data.today ? 'today' : ''} ${iso < data.today ? 'past' : ''}" data-drop-date="${iso}">
-        <div class="cal-date"><span>${d.getDate()}</span>
-          <button class="cal-add" data-new-video-on="${iso}" title="New video on ${fmtDate(iso)}" aria-label="New video on ${fmtDate(iso)}">+</button></div>
-        ${vids.map(item).join('')}
-      </div>`;
-    }
-    const shorts = week.filter((v) => v.is_short).length, long = week.length - shorts;
-    const mark = (have, want) => `<span class="goal ${want === 0 ? '' : have >= want ? 'met' : 'short'}">${have}/${want}</span>`;
-    rows += `<div class="cal-row">${cells}
-      <div class="cal-week" title="Planned this week against your goal">
-        <div><span class="muted">Videos</span>${mark(long, goal.goal_long_per_week)}</div>
-        <div><span class="muted">Shorts</span>${mark(shorts, goal.goal_shorts_per_week)}</div>
-      </div></div>`;
-  }
+  const seg = (label, key, opts, cur) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([k, text]) =>
+    `<a href="${link({ [key]: k })}" ${k === cur ? ' aria-current="page"' : ''}>${text}</a>`).join('')}</div>`;
 
   view.innerHTML = `
     <header class="page-head">
-      <div><h1>Calendar</h1><p class="sub">Plan publish dates. Drag a video onto a day to schedule it, or back to the list to clear its date.</p></div>
-      <nav class="seg cal-nav" aria-label="Month">
-        <a href="/calendar?m=${monthParam(prev)}" aria-label="Previous month" title="Previous month">${icon('chevronLeft')}</a>
-        <a href="/calendar">Today</a>
-        <a href="/calendar?m=${monthParam(next)}" aria-label="Next month" title="Next month">${icon('chevronRight')}</a>
-      </nav>
+      <div><h1>Calendar</h1><p class="sub"><span>${summary}</span></p></div>
+      <button class="btn primary" data-new-video>${icon('plus')}New video</button>
     </header>
+    <div class="cal-toolbar">
+      <div class="cal-month-nav">
+        <a class="btn ghost cal-arrow" href="${link({ m: prev })}" aria-label="Previous month" title="Previous month">${icon('chevronLeft')}</a>
+        <a class="btn ghost cal-arrow" href="${link({ m: next })}" aria-label="Next month" title="Next month">${icon('chevronRight')}</a>
+        <h2>${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
+        ${isThisMonth ? '' : `<a class="btn ghost sm" href="${link({ m: '' })}">Today</a>`}
+      </div>
+      <span class="grow"></span>
+      ${seg('Type', 'type', [['all', 'All'], ['long', 'Videos'], ['short', 'Shorts']], type)}
+      ${seg('View', 'view', [['month', 'Month'], ['agenda', 'Agenda']], mode)}
+    </div>
     <div class="cal-layout">
-      <section class="card flush cal-card">
-        <div class="cal-month">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-          <span class="muted small">Goal: ${goal.goal_long_per_week} video${goal.goal_long_per_week === 1 ? '' : 's'} + ${goal.goal_shorts_per_week} Short${goal.goal_shorts_per_week === 1 ? '' : 's'} a week · <a href="/settings">change</a></span></div>
-        <div class="cal-head">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => `<div>${n}</div>`).join('')}<div>Week</div></div>
-        ${rows}
-      </section>
-      <aside class="card cal-side" data-drop-date="">
-        ${data.overdue.length ? `
-          <h2 class="late-head">${icon('alert')}Overdue</h2>
-          <p class="muted small-note">Past their date and not published. Drag to a new day.</p>
-          <div class="cal-unscheduled cal-overdue">
-            ${data.overdue.map((v) => `
-              <a class="cal-item late ${STATUS_CLASS[v.status]}" href="${videoHref(v)}" draggable="true" data-drag-video="${v.id}">
-                <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${shortBadge(v)}</a>
-              <span class="muted small od-date">was ${fmtDate(v.publish_date, { day: 'numeric', month: 'short' })}</span>`).join('')}
-          </div>` : ''}
-        <h2>${icon('clock')}Not scheduled</h2>
-        <p class="muted small-note">Unpublished videos without a date. Drag one onto the calendar.</p>
-        <div class="cal-unscheduled">
-          ${data.unscheduled.map((v) => `
-            <a class="cal-item ${STATUS_CLASS[v.status]}" href="${videoHref(v)}" draggable="true" data-drag-video="${v.id}">
-              <span class="dot"></span><span class="cal-title">${esc(v.title)}</span>${shortBadge(v)}</a>`).join('')
-            || '<p class="muted small">Everything has a date.</p>'}
-        </div>
+      <div class="cal-main">${mode === 'agenda'
+        ? calAgenda({ start, end, today, byDay, goal, data, weekCount, goalTone })
+        : calMonth({ start, end, today, m, byDay, goal, data, weekCount, goalTone })}</div>
+      <aside class="cal-side">
+        ${calThisWeek(weekCount(soon.videos, mondayOf(today)), goal, today)}
+        ${upcoming.length ? `<section class="card flush">
+          <div class="vd-card-head"><h2>Coming up</h2></div>
+          <ul class="cal-soon">${upcoming.slice(0, 5).map((v) => `<li><a href="${videoHref(v)}">
+            <span class="${daysFromToday(v.publish_date) <= 1 ? 'soon' : ''}">${esc(calWhen(v.publish_date))}</span>
+            <span class="t" title="${esc(v.title)}">${esc(v.title)}</span></a></li>`).join('')}</ul>
+        </section>` : ''}
+        ${overdue.length ? `<section class="card flush cal-overdue">
+          <div class="vd-card-head"><h2 class="late-head">${icon('alert')}Overdue <span class="count">${overdue.length}</span></h2></div>
+          <p class="muted small-note">Past their date and not published. Drag one to a new day.</p>
+          <div class="cal-pile">${overdue.map((v) => calItem(v, { late: true })).join('')}</div>
+        </section>` : ''}
+        <section class="cal-unsched" data-drop-date="">
+          ${unscheduled.length ? `<h2>${icon('calendar')}Not scheduled <span class="count">${unscheduled.length}</span></h2>
+            <p class="muted small">Drag one onto a day.</p>
+            <div class="cal-pile">${unscheduled.map((v) => calItem(v)).join('')}</div>`
+          : `${icon('calendar', 'empty-ic')}<h2>Not scheduled</h2><p class="muted small">Every unpublished video has a date. Drop one here to clear its date.</p>`}
+        </section>
       </aside>
     </div>`;
-
   bindCalendarDrag();
+}
+
+// "Today", "Tomorrow", else "Fri 11".
+function calWhen(iso) {
+  const n = daysFromToday(iso);
+  return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : fmtDate(iso, { weekday: 'short', day: 'numeric' });
+}
+
+function calItem(v, { late = v.overdue } = {}) {
+  const tip = [v.title, v.status, late ? 'overdue' : '', v.parent ? `promotes “${v.parent.title}”` : '', v.link_warning ? `⚠ ${v.link_warning}` : ''].filter(Boolean).join(' · ');
+  return `<a class="cal-item ${STATUS_CLASS[v.status]}${late ? ' late' : ''}${v.status === 'Published' ? ' pub' : ''}${v.link_warning ? ' link-warn' : ''}"
+    href="${videoHref(v)}" draggable="true" data-drag-video="${v.id}" title="${esc(tip)}">
+    <span class="cal-kind ${v.is_short ? 'short' : 'long'}">${late ? 'Late · ' : ''}${v.is_short ? 'Short' : 'Video'}</span>
+    <span class="cal-title">${esc(v.title)}</span></a>`;
+}
+
+function calGoalCell(c, goal, goalTone) {
+  return `<div class="cal-goal" title="Planned this week against your goal">
+    <span class="${goalTone(c.long, goal.goal_long_per_week)}"><i class="dot"></i>${c.long}/${goal.goal_long_per_week}</span>
+    <span class="${goalTone(c.shorts, goal.goal_shorts_per_week)}"><i class="sq"></i>${c.shorts}/${goal.goal_shorts_per_week}</span>
+  </div>`;
+}
+
+function calMonth({ start, end, today, m, byDay, goal, data, weekCount, goalTone }) {
+  let rows = '';
+  for (let mon = start; mon <= end; mon = addDays(mon, 7)) {
+    let cells = '';
+    for (let i = 0; i < 7; i++) {
+      const iso = addDays(mon, i);
+      const d = parseIso(iso);
+      const cls = [d.getMonth() !== m - 1 ? 'other' : '', iso === today ? 'today' : '', iso < today ? 'past' : ''].filter(Boolean).join(' ');
+      cells += `<div class="cal-day ${cls}" data-drop-date="${iso}">
+        <div class="cal-date"><span>${d.getDate()}</span>
+          <button class="cal-add" data-new-video-on="${iso}" title="New video on ${fmtDate(iso)}" aria-label="New video on ${fmtDate(iso)}">${icon('plus')}</button></div>
+        ${(byDay[iso] || []).map((v) => calItem(v)).join('')}
+      </div>`;
+    }
+    rows += `<div class="cal-row">${calGoalCell(weekCount(data.videos, mon), goal, goalTone)}${cells}</div>`;
+  }
+  const g = `${goal.goal_long_per_week} video${goal.goal_long_per_week === 1 ? '' : 's'} + ${goal.goal_shorts_per_week} Short${goal.goal_shorts_per_week === 1 ? '' : 's'} a week`;
+  return `<section class="card flush cal-card">
+    <div class="cal-scroll"><div class="cal-grid">
+      <div class="cal-row cal-head"><div>Goal</div>${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => `<div>${n}</div>`).join('')}</div>
+      ${rows}
+    </div></div>
+    <div class="cal-legend">
+      <span><i class="dot"></i>Videos a week</span><span><i class="sq"></i>Shorts a week</span>
+      <span>Goal: ${g} · <a href="/settings">Change</a></span>
+      <span class="grow"></span><span>Drag a video to another day to move it.</span>
+    </div>
+  </section>`;
+}
+
+function calAgenda({ start, end, today, byDay, goal, data, weekCount, goalTone }) {
+  const thisMon = mondayOf(today);
+  const weeks = [];
+  for (let mon = start; mon <= end; mon = addDays(mon, 7)) {
+    const sun = addDays(mon, 6);
+    const rows = Object.keys(byDay).filter((d) => d >= mon && d <= sun).sort().flatMap((d) => byDay[d]);
+    const c = weekCount(data.videos, mon);
+    const title = mon === thisMon ? 'This week' : mon === addDays(thisMon, 7) ? 'Next week' : mon === addDays(thisMon, -7) ? 'Last week' : `Week of ${fmtDate(mon, { day: 'numeric', month: 'short' })}`;
+    const range = `${fmtDate(mon, { day: 'numeric', month: 'short' })} – ${fmtDate(sun, { day: 'numeric', month: 'short' })}`;
+    weeks.push(`<section class="card flush cal-week-card${sun < today ? ' past' : ''}">
+      <div class="cal-week-head" data-drop-date="${mon < today && today <= sun ? today : mon < today ? '' : mon}">
+        <h2>${title}</h2><span class="muted">${range}</span><span class="grow"></span>
+        <span class="cal-goal-text ${goalTone(c.long, goal.goal_long_per_week)}">Videos ${c.long}/${goal.goal_long_per_week}</span>
+        <span class="cal-goal-text ${goalTone(c.shorts, goal.goal_shorts_per_week)}">Shorts ${c.shorts}/${goal.goal_shorts_per_week}</span>
+      </div>
+      ${rows.length ? `<ul class="vrows">${rows.map(videoRow).join('')}</ul>`
+        : `<p class="cal-empty">Nothing planned. <button class="link" data-new-video-on="${mon < today ? today : mon}">Add a video</button></p>`}
+    </section>`);
+  }
+  return weeks.join('');
+}
+
+function calThisWeek(c, goal, today) {
+  const bar = (label, have, want) => `<div class="meter">
+    <div class="meter-top"><span>${label}</span><strong>${have}<span class="muted">/${want}</span></strong></div>
+    <div class="bar"><i style="width:${want ? Math.min(100, (have / want) * 100) : 0}%;background:${have >= want ? '#10b981' : '#f59e0b'}"></i></div></div>`;
+  const left = Math.max(0, goal.goal_long_per_week - c.long) + Math.max(0, goal.goal_shorts_per_week - c.shorts);
+  const mon = mondayOf(today);
+  return `<section class="card flush">
+    <div class="vd-card-head"><h2>This week <span class="count">${fmtDate(mon, { day: 'numeric', month: 'short' })} – ${fmtDate(addDays(mon, 6), { day: 'numeric', month: 'short' })}</span></h2></div>
+    <div class="cal-meters">
+      ${bar('Videos', c.long, goal.goal_long_per_week)}
+      ${bar('Shorts', c.shorts, goal.goal_shorts_per_week)}
+      <p class="${left ? 'warn-line' : 'ok-line'}">${left ? `${left} more to plan to hit the goal.` : 'On track this week.'}</p>
+    </div>
+  </section>`;
 }
 
 function bindCalendarDrag() {
