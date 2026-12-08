@@ -152,7 +152,12 @@ async function renderDashboard() {
 
   view.innerHTML = `
     <header class="page-head">
-      <div><h1>Dashboard</h1><p class="sub">Where every video on the channel stands.</p></div>
+      <div><h1>Dashboard</h1><p class="sub">${pageSummary([
+        `${d.total} video${d.total === 1 ? '' : 's'}`,
+        inProgress ? `${inProgress} in progress` : '',
+        due.items.length ? `${due.items.length} post${due.items.length === 1 ? '' : 's'} due` : '',
+        waiting.length ? `${waiting.length} waiting for numbers` : '',
+      ])}</p></div>
       <button class="btn primary" data-new-video>${icon('plus')}New video</button>
     </header>
 
@@ -218,7 +223,7 @@ async function renderDashboard() {
         ${d.byTag.length ? `<ul class="bars">
           ${d.byTag.map((t) => `
             <li><a href="/videos?tag=${t.id}">
-              <span class="bar-label">${tagChip(t)}</span>
+              <span class="bar-label"><span class="vtag" style="--c:${esc(t.color)}">${esc(t.name)}</span></span>
               <span class="bar"><i style="width:${(t.count / maxTag) * 100}%;background:${esc(t.color)}"></i></span>
               <span class="bar-n">${t.count}</span></a></li>`).join('')}
           ${d.untagged ? `<li class="muted"><span class="bar-label">Untagged</span><span class="bar"></span><span class="bar-n">${d.untagged}</span></li>` : ''}
@@ -241,7 +246,7 @@ async function renderDashboard() {
 
     <section class="card">
       <div class="card-head"><h2>${icon('clock')}Recently updated</h2><a href="/videos">All videos ${icon('arrowRight')}</a></div>
-      ${d.recent.length ? videoTable(d.recent, { compact: true })
+      ${d.recent.length ? `<ul class="vrows">${d.recent.map(videoRow).join('')}</ul>`
         : `<div class="empty small">${icon('sparkles', 'empty-ic')}<p>No videos yet.</p><button class="btn primary" data-new-video>${icon('plus')}Create your first video</button></div>`}
     </section>`;
 }
@@ -282,67 +287,8 @@ function scheduleCard(sc) {
 
 // ---------- videos list ----------
 
-function videoTable(videos, { compact = false } = {}) {
-  return `<table class="videos">
-    <thead><tr><th>Title</th><th>Status</th><th>Publish</th><th>Prep</th><th>Tags</th><th>Styles</th>${compact ? '<th>Updated</th>' : '<th>Resources</th><th></th>'}</tr></thead>
-    <tbody>
-      ${videos.map((v) => `
-        <tr${v.status === 'Published' ? ' class="is-published"' : ''}>
-          <td><a class="title-link" href="${videoHref(v)}">${esc(v.title)}</a>${strategySub(v)}${linkSub(v)}</td>
-          <td>${statusPill(v.status)}</td>
-          <td class="nowrap">${publishBadge(v)}</td>
-          <td>${prepCell(v)}</td>
-          <td><div class="chips">${v.tags.map(tagChip).join('') || '<span class="muted">—</span>'}</div></td>
-          <td><div class="chips">${v.styles.map(styleChip).join('') || '<span class="muted">—</span>'}</div></td>
-          ${compact ? `<td class="muted nowrap">${timeAgo(v.updated_at)}</td>` : `
-          <td>${folderCell(v)}</td>
-          <td class="row-actions">
-            <button class="icon-action" data-edit-video="${v.id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
-            <button class="icon-action danger" data-delete-video="${v.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
-          </td>`}
-        </tr>`).join('')}
-    </tbody>
-  </table>`;
-}
-
-function linkSub(v) {
-  if (v.is_short) {
-    return v.parent
-      ? `<div class="link-sub">→ <a href="${videoHref(v.parent)}">${esc(v.parent.title)}</a>${v.link_warning ? ` <span class="warn" title="${esc(v.link_warning)}">⚠</span>` : ''}</div>`
-      : '<div class="link-sub warn">Not linked to a video</div>';
-  }
-  return v.shorts_count ? `<div class="link-sub">${v.shorts_count} Short${v.shorts_count === 1 ? '' : 's'}</div>` : '';
-}
-
-// The video's strategies, under its title in tables.
-function strategySub(v) {
-  const names = [v.strategy, v.strategy2].filter(Boolean).map((s) => esc(s.name));
-  return names.length ? `<div class="strategy-sub">${icon('target')}${names.join(' · ')}</div>` : '';
-}
-
-function prepCell(v) {
-  const p = v.checklist_progress;
-  const brief = v.scope_missing.length
-    ? `<span class="prep warn" title="${esc(v.scope_missing[0])}">Scope ✗</span>`
-    : v.brief_complete
-      ? '<span class="prep ok" title="Strategy and brief are ready">Brief ✓</span>'
-      : '<span class="prep warn" title="Brief needs an audience and a hook">Brief ✗</span>';
-  const stage = p.stage_total
-    ? `<span class="prep ${p.stage_done === p.stage_total ? 'ok' : ''}" title="Checklist for the ${esc(v.status)} stage">${p.stage_done}/${p.stage_total}</span>`
-    : '';
-  return `<div class="prep-cell">${brief}${stage}</div>`;
-}
-
-function folderCell(v) {
-  if (!v.resources_path) return '<span class="muted">—</span>';
-  // Hosted, the folder is on the creator's computer, not the server's: show the note only.
-  if (HOSTED_UI) return `<span class="folder-note" title="${esc(v.resources_path)}">${icon('folder')}<span>${esc(v.resources_path)}</span></span>`;
-  return `<button class="folder ${v.folder_exists ? '' : 'missing'}" data-open-folder="${v.id}"
-            title="${esc(v.resources_path)}
-${v.folder_exists ? 'Open in Finder' : 'Folder not found on this computer'}">
-    ${icon('folder')}
-    <span>${esc(v.resources_path)}</span></button>`;
-}
+// The line under a page's title: a few live facts joined by dots, as on the Videos page.
+const pageSummary = (parts) => parts.filter(Boolean).map(esc).join(' · ') || '&nbsp;';
 
 function filtersFromAddress() {
   const q = location.search.slice(1);
@@ -1259,11 +1205,11 @@ async function renderCalendar() {
   view.innerHTML = `
     <header class="page-head">
       <div><h1>Calendar</h1><p class="sub">Plan publish dates. Drag a video onto a day to schedule it, or back to the list to clear its date.</p></div>
-      <div class="head-actions cal-nav">
-        <a class="btn ghost" href="/calendar?m=${monthParam(prev)}" aria-label="Previous month">${icon('chevronLeft')}</a>
-        <a class="btn ghost" href="/calendar">Today</a>
-        <a class="btn ghost" href="/calendar?m=${monthParam(next)}" aria-label="Next month">${icon('chevronRight')}</a>
-      </div>
+      <nav class="seg cal-nav" aria-label="Month">
+        <a href="/calendar?m=${monthParam(prev)}" aria-label="Previous month" title="Previous month">${icon('chevronLeft')}</a>
+        <a href="/calendar">Today</a>
+        <a href="/calendar?m=${monthParam(next)}" aria-label="Next month" title="Next month">${icon('chevronRight')}</a>
+      </nav>
     </header>
     <div class="cal-layout">
       <section class="card flush cal-card">
@@ -1370,25 +1316,25 @@ async function renderAnalytics() {
       <div><h1>Analytics</h1><p class="sub">What the numbers you logged say about the channel. Shorts and videos are never ranked together.</p></div>
       <a class="btn ghost" href="/videos?results=open">${icon('chart')}Videos waiting for numbers</a>
     </header>
-    <form class="filters" id="an-filters">
-      <select name="period" aria-label="Checkpoint">
-        ${periods.map((p) => `<option value="${esc(p)}" ${p === period ? 'selected' : ''}>${esc(p === 'best' ? 'Best snapshot' : PERIOD_LABELS[p] || `Custom: ${p}`)}</option>`).join('')}
-      </select>
-      <select name="days" aria-label="Time range">
-        ${AN_DAYS.map((d) => `<option value="${d}" ${d === days ? 'selected' : ''}>${d === '0' ? 'All time' : `Last ${d} days`}</option>`).join('')}
-      </select>
-      <select name="kind" aria-label="Kind of video">
+    <form class="vtoolbar" id="an-filters">
+      <input type="hidden" name="kind" value="${kind}" />
+      <div class="seg" role="group" aria-label="Kind of video">
         ${[['long', 'Videos'], ['short', 'Shorts'], ['all', 'Everything']]
-          .map(([k, label]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${label}</option>`).join('')}
-      </select>
+          .map(([k, label]) => `<button type="button" data-an-kind="${k}" aria-pressed="${k === kind}">${label}</button>`).join('')}
+      </div>
+      <label class="vsort">Numbers from <select name="period" aria-label="Checkpoint">
+        ${periods.map((p) => `<option value="${esc(p)}" ${p === period ? 'selected' : ''}>${esc(p === 'best' ? 'Best snapshot' : PERIOD_LABELS[p] || `Custom: ${p}`)}</option>`).join('')}
+      </select></label>
+      <label class="vsort">Published <select name="days" aria-label="Time range">
+        ${AN_DAYS.map((d) => `<option value="${d}" ${d === days ? 'selected' : ''}>${d === '0' ? 'All time' : `Last ${d} days`}</option>`).join('')}
+      </select></label>
     </form>
     ${a.count ? analyticsBody(a) : analyticsEmpty(a, kind, days, period)}`;
 
   const form = $('#an-filters');
-  form.addEventListener('change', () => {
-    const params = new URLSearchParams([...new FormData(form)].filter(([, v]) => v));
-    navigate(`/analytics?${params}`);
-  });
+  const go = () => navigate(`/analytics?${new URLSearchParams([...new FormData(form)].filter(([, v]) => v))}`);
+  form.addEventListener('change', go);
+  form.querySelectorAll('[data-an-kind]').forEach((b) => b.addEventListener('click', () => { form.elements.kind.value = b.dataset.anKind; go(); }));
 }
 
 function analyticsBody(a) {
@@ -2114,7 +2060,7 @@ function dueRow(i, { showVideo = true } = {}) {
     </span>
     ${i.task_id
       ? `<span class="due-actions">
-          <button class="btn primary sm" data-promo-state="${i.task_id}" data-state="done">${icon('check')}Done</button>
+          <button class="btn ghost sm done-btn" data-promo-state="${i.task_id}" data-state="done">${icon('check')}Done</button>
           <button class="btn ghost sm" data-promo-state="${i.task_id}" data-state="skipped" title="Not doing this one">Skip</button></span>`
       : `<a class="btn ghost sm" href="${videoHref({ slug: i.slug, id: i.video_id })}">Open</a>`}
   </li>`;
@@ -2184,7 +2130,11 @@ async function renderGrowth() {
   const kinds = (k) => g.videos.filter((v) => v.is_short === k);
   view.innerHTML = `
     <header class="page-head">
-      <div><h1>Growth</h1><p class="sub">What to post where, when to cut Shorts, and what would widen each video's reach.</p></div>
+      <div><h1>Growth</h1><p class="sub">${pageSummary([
+        due.items.length ? `${due.items.length} due today or late` : 'Nothing due today',
+        later.length ? `${later.length} in the next 14 days` : '',
+        g.videos.length ? `${g.videos.length} published to review` : '',
+      ])}</p></div>
       <button class="btn ghost" data-check-reminders>${icon('bell')}Remind me now</button>
     </header>
     ${due.items.length ? dueCard(due.items, { title: 'Due today or late', more: false })
@@ -2685,9 +2635,9 @@ async function renderAdmin(tab) {
     <header class="page-head">
       <div><h1>Admin</h1><p class="sub">${HOSTED_UI ? 'Shared by everyone on this server: changes here reach every workspace.' : 'Styles, tags, strategies and AI providers.'}</p></div>
     </header>
-    <div class="admin-tabs" role="navigation" aria-label="Admin sections">
-      ${ADMIN_TABS.map(([key, label, ic]) => `<a href="/admin/${key}" class="${key === current ? 'active' : ''}"${key === current ? ' aria-current="page"' : ''}>${icon(ic)}${label}</a>`).join('')}
-    </div>
+    <div class="page-toolbar"><nav class="seg" aria-label="Admin sections">
+      ${ADMIN_TABS.map(([key, label, ic]) => `<a href="/admin/${key}"${key === current ? ' aria-current="page"' : ''}>${icon(ic)}${label}</a>`).join('')}
+    </nav></div>
     ${HOSTED_UI && ['tags', 'strategies'].includes(current) ? '<p class="muted small-note">Video counts are for your own workspace.</p>' : ''}
     ${body}`;
   bind();

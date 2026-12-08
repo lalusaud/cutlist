@@ -955,11 +955,6 @@ body.hosted:has(#verify-banner) .sidebar { height: calc(100vh - 38px); }
 .auth-links [hidden] { display: none; }
 
 /* Admin */
-.admin-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: -8px 0 18px; border-bottom: 1px solid var(--line); }
-.admin-tabs a { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: 13.5px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.admin-tabs a:hover { color: var(--text, inherit); }
-.admin-tabs a.active { color: var(--accent); border-bottom-color: var(--accent); }
-.admin-tabs svg { width: 16px; height: 16px; }
 .admin-pointer p { margin: 0; display: flex; align-items: center; gap: 8px; }
 .admin-pointer svg { width: 18px; height: 18px; color: var(--accent); }
 .signup-form label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 13px; }
@@ -1081,3 +1076,96 @@ body.hosted:has(#verify-banner) .sidebar { height: calc(100vh - 38px); }
 .vcard.dragging { opacity: .4; }
 .vcol { transition: background .12s, box-shadow .12s; }
 .vcol.drop { background: color-mix(in srgb, var(--accent) 10%, var(--sunken)); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+
+/* =====================================================================
+   The Videos page's look, everywhere: section headings, full-width rows
+   with hairlines, plain counts, segmented tabs and quiet actions.
+   ===================================================================== */
+
+/* headings and counts */
+.card h2, .card-head h2 { font-size: 14px; font-weight: 700; }
+.count { padding: 0; background: none; border-radius: 0; font-size: inherit; font-weight: 500; color: var(--muted); }
+.card-head h2 .count { margin-left: 2px; }
+.card-head { min-height: 22px; }
+
+/* Lists in a card run edge to edge, one hairline between rows, as the Videos rows do. */
+.card > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows),
+.card .sched-grid .sched-list { margin-left: -22px; margin-right: -22px; }
+.card > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows):last-child { margin-bottom: -20px; }
+.card > .vrows { border-top: 1px solid var(--line); }
+.up-next a, .sched-list a, .shorts-list a { border-radius: 0; margin: 0; padding: 11px 22px; border-top: 1px solid var(--line); }
+.up-next li:first-child a, .sched-list li:first-child a, .shorts-list li:first-child a { border-top: 1px solid var(--line); }
+.up-next a:hover, .sched-list a:hover, .shorts-list a:hover { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+.up-next a:hover .un-title, .sched-list a:hover .un-title, .shorts-list a:hover .un-title { color: var(--accent); }
+.un-title { font-size: 14px; }
+.card .sched-grid .sched-list { margin-left: 0; margin-right: -22px; }
+.card .sched-grid .sched-list a { padding-left: 0; }
+.sched-grid .sched-list li:first-child a { border-top: 0; }
+
+.due-row, .promo-item { padding: 11px 22px; border-top: 1px solid var(--line); transition: background .12s; }
+.due-list li:first-child, .promo-list li:first-child { border-top: 1px solid var(--line); }
+.due-row:hover, .promo-item:hover { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+.due-ic { width: 32px; height: 32px; border-radius: 9px; align-items: center; justify-content: center; background: var(--sunken); }
+.due-ic .i { width: 16px; height: 16px; }
+.due-row { grid-template-columns: 84px 32px minmax(0, 1fr) auto; gap: 14px; }
+.due-text { font-weight: 600; }
+.due-row.is-late .due-text { font-weight: 600; }
+.pub-date { font-weight: 600; }
+.pub-date.muted { font-weight: 500; }
+.due-actions { opacity: .7; transition: opacity .12s; }
+.due-row:hover .due-actions, .due-actions:focus-within { opacity: 1; }
+.btn.done-btn .i { color: #059669; }
+.btn.done-btn:hover { border-color: #10b981; background: color-mix(in srgb, #10b981 10%, var(--panel)); }
+.card > .muted.small:last-child { margin: 30px 0 0; }
+
+/* Dashboard: Recently updated uses the Videos rows; give its menu room. */
+.card:has(> .vrows) { overflow: visible; }
+
+/* segmented tabs as links (Admin, Calendar) */
+.page-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: -6px 0 20px; }
+.seg a { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; color: var(--muted); font-size: 13.5px; font-weight: 600; text-decoration: none; transition: color .12s, background .12s; }
+.seg a:hover { color: var(--text); }
+.seg a[aria-current=page] { background: var(--panel); color: var(--text); box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+.seg a .i { width: 16px; height: 16px; }
+.seg a[aria-current=page] .i { color: var(--accent); }
+.seg button:not([aria-pressed=true]):hover { color: var(--text); }
+.cal-nav a { padding: 0 10px; }
+.cal-nav a:hover { background: var(--panel); }
+
+/* Analytics: the Videos toolbar */
+#an-filters { margin-bottom: 18px; }
+#an-filters .vsort select { min-width: 0; }
+
+/* stat tiles: lighter, closer to the rows */
+.stat { box-shadow: var(--shadow); }
+.stat span:not(.stat-ic) { font-weight: 600; }
+
+/* video page: the stage steps are the Videos status chips */
+.stage-step { height: 32px; padding: 0 12px; gap: 8px; color: var(--text); }
+.stage-step .dot { width: 8px; height: 8px; border: 0; background: color-mix(in srgb, var(--c) 35%, transparent); }
+.stage-step.past .dot, .stage-step.current .dot { background: var(--c); }
+.stage-step.current { color: var(--text); background: color-mix(in srgb, var(--c) 12%, var(--panel)); }
+
+/* assistant: the chat list reads like the segmented tabs */
+.assist-chats a.active { background: var(--sunken); box-shadow: inset 2px 0 0 var(--accent); }
+.assist-chats h3 { font-size: 11px; font-weight: 700; }
+.assist-intro .example { transition: border-color .15s, background .15s; }
+.assist-intro .example:hover { background: var(--sunken); border-color: var(--line-strong); }
+
+/* settings & admin lists */
+.tag-list li, .template-list li { padding-left: 2px; }
+
+@media (max-width: 760px) {
+  .card > :is(.sched-list, .up-next, .due-list, .shorts-list, .promo-list, .vrows) { margin-left: -22px; margin-right: -22px; }
+  .due-row { grid-template-columns: 70px minmax(0, 1fr); padding: 11px 18px; }
+  .page-toolbar .seg { overflow-x: auto; max-width: 100%; }
+}
+@media (prefers-color-scheme: dark) {
+  .btn.done-btn .i { color: #34d399; }
+}
+a.btn { text-decoration: none; }
+input[type=color] { flex: none; }
+.tag-form .btn { white-space: nowrap; }
+.stat > span:not(.stat-ic) { display: block; padding-right: 40px; }
+@media (max-width: 760px) { .due-row { grid-template-columns: 56px minmax(0, 1fr); gap: 4px 12px; } }
+.tag-form input[name=name] { min-width: 0; }
