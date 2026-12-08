@@ -2830,6 +2830,39 @@ function renderAccountFoot() {
   }));
 }
 
+// The sidebar: on wide screens it collapses to an icon rail (remembered); on narrow ones it is
+// a drawer opened from the top bar, closed by the backdrop, Escape or going to a page.
+const SIDE_KEY = 'cutlist.sidebar.collapsed';
+function setSideCollapsed(on) {
+  document.body.classList.toggle('side-collapsed', on);
+  const b = $('[data-side-toggle]');
+  const label = on ? 'Expand sidebar' : 'Collapse sidebar';
+  b.setAttribute('aria-label', label); b.title = label;
+  b.setAttribute('aria-expanded', String(!on));
+  try { localStorage.setItem(SIDE_KEY, on ? '1' : ''); } catch { /* private mode */ }
+}
+function setSideOpen(open) {
+  document.body.classList.toggle('side-open', open);
+  $('.side-backdrop').hidden = !open;
+  $('[data-side-open]').setAttribute('aria-expanded', String(open));
+  // In the drawer the rail toggle closes it.
+  if (open) { $('[data-side-toggle]').setAttribute('aria-label', 'Close menu'); $('[data-side-toggle]').title = 'Close menu'; }
+  else setSideCollapsed(document.body.classList.contains('side-collapsed'));
+  if (open) $('#sidebar nav a')?.focus();
+}
+const narrow = () => matchMedia('(max-width: 860px)').matches;
+try { setSideCollapsed(localStorage.getItem(SIDE_KEY) === '1'); } catch { setSideCollapsed(false); }
+$('[data-side-toggle]').addEventListener('click', () => (narrow() ? setSideOpen(false) : setSideCollapsed(!document.body.classList.contains('side-collapsed'))));
+$('[data-side-open]').addEventListener('click', () => setSideOpen(true));
+$('[data-side-close]').addEventListener('click', () => setSideOpen(false));
+$('#sidebar').addEventListener('click', (e) => { if (narrow() && e.target.closest('a[href]')) setSideOpen(false); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('side-open') && $('#profile-menu')?.hidden !== false) {
+    setSideOpen(false); $('[data-side-open]').focus();
+  }
+});
+matchMedia('(max-width: 860px)').addEventListener('change', () => setSideOpen(false));
+
 // Close the profile menu on a click elsewhere or Escape.
 document.addEventListener('click', (e) => {
   const box = $('#profile');

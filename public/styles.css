@@ -288,9 +288,6 @@ details pre { background: color-mix(in srgb, var(--text) 5%, transparent); paddi
 @media (max-width: 860px) {
   body { grid-template-columns: 1fr; height: auto; overflow: visible; }
   main { height: auto; overflow: visible; }
-  .sidebar { position: static; height: auto; display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
-  .brand { padding: 0; }
-  nav { display: flex; gap: 4px; }
   main { padding: 20px 16px; }
   main { min-width: 0; }
   .page-head { flex-wrap: wrap; }
@@ -592,11 +589,6 @@ dialog::backdrop { background: rgba(12, 12, 14, .38); backdrop-filter: blur(4px)
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
-}
-@media (max-width: 860px) {
-  .sidebar nav { flex-direction: row; }
-  nav a.active::before { display: none; }
-  .sidebar { flex-direction: row; }
 }
 
 .videos td:first-child { min-width: 230px; }
@@ -1423,10 +1415,40 @@ input[type=color] { flex: none; }
 .profile-sep { height: 1px; margin: 4px 2px; background: var(--line); }
 .profile-label { margin: 6px 10px 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 
+
+/* ---------- sidebar: collapse (desktop) and drawer (mobile) ---------- */
+.brand { position: relative; }
+.side-toggle { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
+.side-toggle:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+.side-toggle .i { width: 18px; height: 18px; }
+.brand .side-toggle { margin-left: auto; }
+.mobile-bar, .side-backdrop { display: none; }
+body { transition: grid-template-columns .2s var(--ease); }
+
+@media (min-width: 861px) {
+  body.side-collapsed { grid-template-columns: 68px 1fr; }
+  .side-collapsed .sidebar { padding-left: 10px; padding-right: 10px; overflow: visible; position: relative; z-index: 20; }
+  .side-collapsed .brand { flex-direction: column; gap: 14px; padding: 0 0 20px; }
+  .side-collapsed .brand .side-toggle .i { transform: scaleX(-1); }
+  .side-collapsed .brand-name, .side-collapsed .nav-label, .side-collapsed .profile-text, .side-collapsed .profile-chev { display: none; }
+  .side-collapsed .brand .side-toggle { margin: 0; }
+  .side-collapsed nav a { justify-content: center; padding: 9px 0; }
+  .side-collapsed nav a.active::before { left: -10px; }
+  .side-collapsed .nav-badge { position: absolute; top: 2px; right: 6px; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
+  .side-collapsed .profile-btn { justify-content: center; padding: 6px 0; }
+  .side-collapsed .profile-menu { right: auto; width: 230px; }
+}
+
 @media (max-width: 860px) {
-  .sidebar { overflow: visible; position: relative; z-index: 30; }
-  .profile { margin: 0 0 0 auto; padding: 0; border: 0; }
-  .profile-btn { padding: 4px; }
-  .profile-text, .profile-chev { display: none; }
-  .profile-menu { left: auto; right: 0; bottom: auto; top: calc(100% + 6px); width: 240px; }
+  body { display: block; }
+  .mobile-bar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 30; height: 54px; padding: 0 12px; background: var(--sidebar); border-bottom: 1px solid var(--line-strong); }
+  .mobile-bar .brand { padding: 0; text-decoration: none; color: var(--text); }
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 60; width: 260px; max-width: 85vw; height: 100%; overflow-y: auto;
+    transform: translateX(-100%); transition: transform .22s var(--ease); box-shadow: none; }
+  .sidebar .brand .side-toggle .i { transform: scaleX(-1); }
+  body.side-open .sidebar { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, .25); }
+  body.side-open .side-backdrop:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 55; background: rgba(0, 0, 0, .35); }
+  body.side-open { overflow: hidden; }
+  nav a.active::before { display: none; }
+  main { overflow-x: hidden; }
 }
