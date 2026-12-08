@@ -10,7 +10,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'cutlist-yt-test-'));
 process.env.CUTLIST_DB = join(tmp, 'test.db');
 
 const { db, setVideoSlug } = await import('./db.js');
-const { parseYouTubeId, setYouTubeId, checkpointWindow, mapAnalytics, pullVideo, syncAll } = await import('./youtube.js');
+const { parseYouTubeId, setYouTubeId, checkpointWindow, mapAnalytics, pullVideo, syncAll, fetchThumbnail, refreshThumbnails, youtubeFields } = await import('./youtube.js');
 const { saveMetrics, getMetrics } = await import('./metrics.js');
 
 test('teardown removes the throwaway database', (t) => t.after(() => rmSync(tmp, { recursive: true, force: true })));
@@ -146,4 +146,49 @@ test('the daily sync runs once a day and only for linked, published videos', asy
   assert.equal(first.videos, 1);
   assert.equal(first.pulled.length, 1);
   assert.deepEqual(await syncAll(), { skipped: 'already synced today' });
+});
+
+// A stand-in for YouTube's picture server: no maxres for this upload, sddefault with an ETag.
+function fakeThumbs({ changed = false } = {}) {
+  const calls = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = new URL(String(url));
+    calls.push({ path: u.pathname, etag: opts.headers?.['If-None-Match'] || '' });
+    if (u.hostname !== 'i.ytimg.com') throw new Error(`unexpected ${u}`);
+    if (u.pathname.endsWith('/maxresdefault.jpg')) return { ok: false, status: 404, headers: new Headers() };
+    if (opts.headers?.['If-None-Match'] === '"v1"' && !changed) return { ok: false, status: 304, headers: new Headers() };
+    const body = changed ? 'JPEG-two' : 'JPEG-one';
+    return { ok: true, status: 200, headers: new Headers({ etag: changed ? '"v2"' : '"v1"' }), arrayBuffer: async () => new TextEncoder().encode(body).buffer };
+  };
+  return calls;
+}
+
+test('a linked video gets the largest thumbnail YouTube has, and keeps it until it changes', async () => {
+  const id = vid('Thumb');
+  setYouTubeId(id, 'tttttttttt1');
+  const row = () => db.prepare('SELECT * FROM videos WHERE id = ?').get(id);
+  assert.equal(youtubeFields(row()).thumbnail_url, null, 'none before the first check');
+  let calls = fakeThumbs();
+  assert.equal(await fetchThumbnail(id), true);
+  assert.deepEqual(calls.map((c) => c.path), ['/vi/tttttttttt1/maxresdefault.jpg', '/vi/tttttttttt1/sddefault.jpg']);
+  const first = youtubeFields(row()).thumbnail_url;
+  assert.match(first, new RegExp(`^/api/videos/${id}/thumbnail\\?v=\\d+$`));
+  // Checked again within the day: no request at all.
+  calls = fakeThumbs();
+  await refreshThumbnails();
+  assert.equal(calls.length, 0);
+  // Forced and unchanged: YouTube says 304 and the address stays.
+  calls = fakeThumbs();
+  await fetchThumbnail(id, { force: true });
+  assert.equal(calls.at(-1).etag, '"v1"');
+  assert.equal(youtubeFields(row()).thumbnail_url, first);
+  // The creator changed it: a new picture and a new address.
+  await new Promise((r) => setTimeout(r, 5));
+  fakeThumbs({ changed: true });
+  await fetchThumbnail(id, { force: true });
+  assert.notEqual(youtubeFields(row()).thumbnail_url, first);
+  // Unlinking drops it.
+  setYouTubeId(id, null);
+  assert.equal(youtubeFields(row()).thumbnail_url, null);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM youtube_thumbs WHERE video_id = ?').get(id).n, 0);
 });

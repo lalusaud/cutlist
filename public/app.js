@@ -514,7 +514,8 @@ function videoRow(v) {
     !v.is_short && v.shorts_count ? `${v.shorts_count} Short${v.shorts_count === 1 ? '' : 's'}` : '',
   ].filter(Boolean).join(' · ');
   return `<li class="vrow${v.status === 'Published' ? ' is-published' : ''}">
-    <span class="vtile ${v.is_short ? 'short' : 'long'}" title="${v.is_short ? 'Short' : 'Video'}">${icon(v.is_short ? 'phone' : 'video')}</span>
+    ${v.thumbnail_url ? `<img class="vthumb" src="${esc(v.thumbnail_url)}" alt="" loading="lazy" draggable="false" />`
+      : `<span class="vtile ${v.is_short ? 'short' : 'long'}" title="${v.is_short ? 'Short' : 'Video'}">${icon(v.is_short ? 'phone' : 'video')}</span>`}
     <div class="vrow-body">
       <a class="vrow-title" href="${videoHref(v)}">${esc(v.title)}</a>
       <div class="vrow-meta">${statusPill(v.status)}
@@ -573,6 +574,7 @@ function videoBoard(videos, st) {
         const p = v.checklist_progress;
         const warn = v.status !== 'Published' && (v.scope_missing.length || !v.brief_complete);
         return `<a class="vcard" href="${videoHref(v)}" draggable="true" data-drag-card="${v.id}">
+          ${v.thumbnail_url ? `<img class="vcard-thumb" src="${esc(v.thumbnail_url)}" alt="" loading="lazy" draggable="false" />` : ''}
           <span class="vcard-kind">${icon(v.is_short ? 'phone' : 'video')}${v.is_short ? 'Short' : 'Video'}</span>
           <span class="vcard-title">${esc(v.title)}</span>
           <span class="vcard-foot">
@@ -876,6 +878,8 @@ function detailsCard(v) {
     : '<span class="muted">Add the link once it’s uploaded</span>';
   return `<section class="card flush vd-details">
     <div class="vd-card-head"><h2>Details</h2>${edit('Edit')}</div>
+    ${v.thumbnail_url ? `<a class="vd-cover" href="${esc(v.youtube_url)}" target="_blank" rel="noopener" title="Watch on YouTube">
+      <img src="${esc(v.thumbnail_url)}" alt="YouTube thumbnail for ${esc(v.title)}" /></a>` : ''}
     <dl>
       ${row('Publish', v.publish_date ? esc(fmtDate(v.publish_date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })) : edit('Set a date'))}
       ${row('Strategy', v.strategy ? `${esc(v.strategy.name)}${v.strategy2 ? ` <span class="muted">+ ${esc(v.strategy2.name)}</span>` : ''}` : edit('Choose one'))}

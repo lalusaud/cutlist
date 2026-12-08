@@ -14,7 +14,7 @@ import {
   getBrief, briefComplete, assertCanUseStatus, syncChecklist, getChecklist, checklistProgress, registerPlanningRoutes,
 } from './planning.js';
 import { parseParentId, setParent, linkFields, shortsFor, videosNeedingShorts } from './shorts.js';
-import { parseYouTubeId, setYouTubeId, youtubeFields, registerYouTubeRoutes, handleCallback, startYouTubeSync } from './youtube.js';
+import { parseYouTubeId, setYouTubeId, youtubeFields, registerYouTubeRoutes, handleCallback, startYouTubeSync, queueThumbnail, serveThumbnail } from './youtube.js';
 import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes } from './schedule.js';
 import { parseStrategies, setStrategies, strategyFields, scopeFor, registerStrategyRoutes } from './strategies.js';
 import { getMetrics, videoHasNumbers, resultsCondition, videosNeedingResults, registerMetricsRoutes } from './metrics.js';
@@ -227,7 +227,7 @@ route('POST', '/api/videos', async (req) => {
     syncChecklist(Number(r.lastInsertRowid));
     setParent(Number(r.lastInsertRowid), v.parent_id ?? null);
     if (v.skip_shorts) setSkipShorts(Number(r.lastInsertRowid), true);
-    if (v.youtube_id) setYouTubeId(Number(r.lastInsertRowid), v.youtube_id);
+    if (v.youtube_id) { setYouTubeId(Number(r.lastInsertRowid), v.youtube_id); queueThumbnail(Number(r.lastInsertRowid)); }
     syncPromo(Number(r.lastInsertRowid));
     return Number(r.lastInsertRowid);
   });
@@ -248,7 +248,7 @@ route('PUT', '/api/videos/:id', async (req, { id }) => {
     syncChecklist(Number(id));
     setParent(Number(id), v.parent_id);
     if (v.skip_shorts !== undefined) setSkipShorts(Number(id), v.skip_shorts);
-    if (v.youtube_id !== undefined) setYouTubeId(Number(id), v.youtube_id);
+    if (v.youtube_id !== undefined) { setYouTubeId(Number(id), v.youtube_id); if (v.youtube_id && v.youtube_id !== old.youtube_id) queueThumbnail(Number(id)); }
     syncPromo(Number(id));
   });
   return getVideo(Number(id));
@@ -516,6 +516,8 @@ if (!HOSTED) route('GET', '/api/auth/me', () => ({ mode: 'local' }));
 async function handle(req, res, url) {
   try {
     if (url.pathname === '/api/youtube/callback' && req.method === 'GET') return await handleCallback(req, res, url);
+    const thumb = req.method === 'GET' && url.pathname.match(/^\/api\/videos\/(\d+)\/thumbnail$/);
+    if (thumb) return await serveThumbnail(res, thumb[1]);
     if (url.pathname.startsWith('/api/')) {
       for (const r of routes) {
         const m = r.method === req.method && url.pathname.match(r.re);

@@ -1328,3 +1328,12 @@ input[type=color] { flex: none; }
 .yt-admin .yt-steps ul { margin: 4px 0; padding-left: 18px; }
 .copyable { cursor: copy; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--text) 6%, transparent); font-size: 12.5px; word-break: break-all; }
 .copyable:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+/* ---------- YouTube thumbnails ---------- */
+.vrows:has(.vthumb) .vrow { grid-template-columns: 78px minmax(0, 1fr) 128px 168px 36px; }
+.vthumb { width: 78px; height: 44px; border-radius: 8px; object-fit: cover; display: block; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.vcard-thumb { width: calc(100% + 24px); margin: -12px -12px 2px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px 10px 0 0; display: block; background: var(--sunken); }
+.vd-cover { display: block; margin: 14px 18px 4px; border-radius: 10px; overflow: hidden; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.vd-cover img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; transition: transform .25s var(--ease); }
+.vd-cover:hover img { transform: scale(1.02); }
+@media (max-width: 760px) { .vrows:has(.vthumb) .vrow { grid-template-columns: 70px minmax(0, 1fr) 36px; } .vthumb { width: 70px; height: 40px; grid-column: 1; grid-row: 1 / 3; align-self: start; } }

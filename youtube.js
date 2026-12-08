@@ -5,7 +5,10 @@
 // type), with a loopback redirect back to this server. The tokens stay in the local database.
 // Impressions and CTR are not offered by the Analytics API, so they are still typed by hand.
 import { createHash, randomBytes } from 'node:crypto';
-import { db, registerSchema, HOSTED, context } from './db.js';
+import { mkdirSync, writeFileSync, renameSync, unlinkSync, createReadStream, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { db, registerSchema, HOSTED, context, dataDir } from './db.js';
 
 // Hosted, one Google client for the whole server connects every creator's channel. hosted.js
 // supplies it (admins set it in /admin; until then it is the sign-in client from .env).
@@ -49,6 +52,15 @@ registerSchema(function youtubeSchema() {
       comments     INTEGER,
       fetched_at   TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    -- The thumbnail YouTube shows for a linked video, saved in the workspace's thumbnails/ folder.
+    CREATE TABLE IF NOT EXISTS youtube_thumbs (
+      video_id   INTEGER PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+      youtube_id TEXT NOT NULL,
+      size       TEXT NOT NULL DEFAULT '',     -- maxresdefault, sddefault or hqdefault; '' when there is none yet
+      etag       TEXT NOT NULL DEFAULT '',
+      checked_at INTEGER NOT NULL,             -- ms since epoch
+      changed_at INTEGER NOT NULL DEFAULT 0    -- when the picture last changed; busts the browser's cache
+    );
   `);
 });
 
@@ -88,6 +100,7 @@ export function setYouTubeId(videoId, ytId) {
   if (old !== ytId) {
     db.prepare('UPDATE videos SET youtube_id = ? WHERE id = ?').run(ytId, videoId);
     db.prepare('DELETE FROM youtube_stats WHERE video_id = ?').run(videoId);
+    dropThumbnail(videoId);
   }
 }
 
@@ -98,8 +111,91 @@ export function youtubeFields(video, short) {
     youtube_id: video.youtube_id ?? null,
     youtube_url: youtubeUrl(video.youtube_id, short),
     youtube_connected: isConnected(),
+    thumbnail_url: thumbnailUrl(video),
     youtube_stats: st ? { views: st.views, likes: st.likes, comments: st.comments, published_at: st.published_at, fetched_at: st.fetched_at } : null,
   };
+}
+
+// ---------- the thumbnail ----------
+// YouTube's thumbnails are public pictures, so they come without signing in: from the largest
+// size there is, checked again twice a day in case the creator changed it.
+
+const THUMB_SIZES = ['maxresdefault', 'sddefault', 'hqdefault'];
+const THUMB_EVERY = 12 * 3600e3;
+const thumbRow = db.prepare('SELECT * FROM youtube_thumbs WHERE video_id = ?');
+const thumbDir = () => { const d = join(dataDir(), 'thumbnails'); mkdirSync(d, { recursive: true }); return d; };
+const thumbFile = (videoId) => join(thumbDir(), `${Number(videoId)}.jpg`);
+
+function thumbnailUrl(video) {
+  if (!video.youtube_id) return null;
+  const t = thumbRow.get(video.id);
+  return t && t.size && t.youtube_id === video.youtube_id ? `/api/videos/${video.id}/thumbnail?v=${t.changed_at}` : null;
+}
+
+function dropThumbnail(videoId) {
+  db.prepare('DELETE FROM youtube_thumbs WHERE video_id = ?').run(videoId);
+  try { unlinkSync(thumbFile(videoId)); } catch { /* none saved */ }
+}
+
+/** Save a linked video's thumbnail, or check it hasn't changed. Returns whether there is one. */
+export async function fetchThumbnail(videoId, { force = false } = {}) {
+  const v = db.prepare('SELECT id, youtube_id FROM videos WHERE id = ?').get(videoId);
+  if (!v) return false;
+  const old = thumbRow.get(v.id);
+  if (!v.youtube_id) { if (old) dropThumbnail(v.id); return false; }
+  const same = old?.youtube_id === v.youtube_id;
+  if (!force && same && Date.now() - old.checked_at < THUMB_EVERY) return !!old.size;
+  const save = (fields) => db.prepare(`INSERT INTO youtube_thumbs (video_id, youtube_id, size, etag, checked_at, changed_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(video_id) DO UPDATE SET youtube_id = excluded.youtube_id, size = excluded.size, etag = excluded.etag,
+    checked_at = excluded.checked_at, changed_at = excluded.changed_at`)
+    .run(v.id, v.youtube_id, fields.size, fields.etag, Date.now(), fields.changed_at);
+  for (const size of THUMB_SIZES) {
+    // Ask again for the size saved last time, and let YouTube say "not changed".
+    const etag = same && old.size === size ? old.etag : '';
+    const res = await fetch(`https://i.ytimg.com/vi/${v.youtube_id}/${size}.jpg`, { headers: etag ? { 'If-None-Match': etag } : {}, signal: AbortSignal.timeout(20000) })
+      .catch((e) => { throw bad(`Could not reach YouTube: ${e.cause?.code || e.message}`, 502); });
+    if (res.status === 304) { save({ size, etag, changed_at: old.changed_at }); return true; }
+    if (res.status === 404) continue; // not that size (a small upload has no maxres), or not public yet
+    if (!res.ok) throw bad(`YouTube said (${res.status}) for the thumbnail`, 502);
+    const tmp = `${thumbFile(v.id)}.part`;
+    writeFileSync(tmp, Buffer.from(await res.arrayBuffer()));
+    renameSync(tmp, thumbFile(v.id));
+    save({ size, etag: res.headers.get('etag') || '', changed_at: Date.now() });
+    return true;
+  }
+  // None yet (private, or still processing): try again at the next check.
+  if (same && old.size) return true;
+  save({ size: '', etag: '', changed_at: 0 });
+  return false;
+}
+
+/** After a link is set or changed, in the background. Off where the YouTube checks are off (tests). */
+export function queueThumbnail(videoId) {
+  if (process.env.CUTLIST_NO_YOUTUBE_SYNC === '1') return;
+  fetchThumbnail(videoId, { force: true }).catch((e) => console.error('[youtube] thumbnail:', e.message));
+}
+
+/** Every linked video whose thumbnail is due a check. */
+export async function refreshThumbnails() {
+  const due = db.prepare(`SELECT v.id FROM videos v LEFT JOIN youtube_thumbs t ON t.video_id = v.id
+    WHERE v.youtube_id IS NOT NULL AND (t.video_id IS NULL OR t.youtube_id != v.youtube_id OR t.checked_at < ?)`).all(Date.now() - THUMB_EVERY);
+  let saved = 0;
+  for (const { id } of due) {
+    try { if (await fetchThumbnail(id)) saved++; } catch (e) { console.error('[youtube] thumbnail:', e.message); }
+  }
+  return { checked: due.length, saved };
+}
+
+/** Sends the saved picture. Not a JSON route. */
+export async function serveThumbnail(res, videoId) {
+  const t = thumbRow.get(Number(videoId));
+  const file = thumbFile(videoId);
+  let size;
+  try { size = t?.size && statSync(file).size; } catch { size = 0; }
+  if (!size) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"error":"No thumbnail"}'); }
+  // The address changes with the picture, so the browser may keep it.
+  res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': size, 'Cache-Control': 'private, max-age=31536000, immutable' });
+  return pipeline(createReadStream(file), res).catch(() => {});
 }
 
 // ---------- sign-in ----------
@@ -387,7 +483,7 @@ export async function syncAll({ force = false } = {}) {
 
 /** Checks hourly; the first check of each day pulls. */
 export function startYouTubeSync(each = (fn) => fn()) {
-  const tick = () => each(() => syncAll().then((r) => {
+  const tick = () => each(() => refreshThumbnails().then(() => syncAll()).then((r) => {
     if (r.pulled?.length) console.log(`[youtube] pulled ${r.pulled.map((p) => `${p.title} (${p.periods.join(', ')})`).join('; ')}`);
     if (r.errors?.length) console.error(`[youtube] ${r.errors.join(' · ')}`);
   })).catch((e) => console.error('[youtube] sync failed:', e.message));
@@ -413,6 +509,8 @@ export function registerYouTubeRoutes({ route, readJson, port }) {
   route('GET', '/api/youtube/uploads', () => recentUploads());
   route('POST', '/api/videos/:id/youtube', async (req, { id }) => {
     const body = await readJson(req);
-    return pullVideo(Number(id), { overwrite: !!body.overwrite });
+    const out = await pullVideo(Number(id), { overwrite: !!body.overwrite });
+    await fetchThumbnail(Number(id), { force: true }).catch(() => {}); // the button also checks for a new thumbnail
+    return out;
   });
 }
