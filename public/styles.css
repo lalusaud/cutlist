@@ -1591,3 +1591,20 @@ body.hosted:has(#verify-banner) .assist-page { height: calc(100vh - 86px); }
   .dash-pipe .stage span { font-size: 10.5px; max-width: 100%; }
   .dash-next .status { width: auto; }
 }
+
+/* assistant: archive and delete */
+#chat-list li { position: relative; }
+#chat-list a { padding-right: 70px; }
+.chat-acts { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: flex; gap: 2px; opacity: 0; transition: opacity .12s; }
+#chat-list li:hover .chat-acts, .chat-acts:focus-within { opacity: 1; }
+.chat-acts .icon-action { width: 26px; height: 26px; background: var(--panel); }
+.chat-acts .icon-action .i { width: 14px; height: 14px; }
+.assist-archived-link, .assist-back { display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--muted); text-decoration: none; }
+.assist-archived-link:hover, .assist-back:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
+.assist-archived-link .i, .assist-back .i { width: 15px; height: 15px; }
+.assist-back { color: var(--text); }
+.assist-chat-head .grow { flex: 1; }
+.assist-chat-head .btn .i { width: 14px; height: 14px; }
+.btn.danger-btn:hover { color: #dc2626; border-color: color-mix(in srgb, #dc2626 40%, var(--line)); background: color-mix(in srgb, #dc2626 6%, var(--panel)); }
+@media (hover: none) { .chat-acts { opacity: 1; } }
+@media (max-width: 860px) { #chat-list a { padding-right: 10px; } .chat-acts { display: none; } .assist-archived-link { flex: none; } .assist-chat-head .btn { padding: 0 8px; } }

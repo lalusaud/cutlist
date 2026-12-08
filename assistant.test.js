@@ -47,3 +47,23 @@ test('the assistant is told to stay on Cutlist and the channel', async () => {
   // The scope comes before the how-to, so it frames everything after it.
   assert.ok(prompt.indexOf(SCOPE) < prompt.indexOf('How to work:'));
 });
+
+test('chats can be archived, brought back and deleted with their messages', async () => {
+  const { listChats, setArchived, deleteChat, getChat } = await import('./assistant.js');
+  const id = Number(db.prepare("INSERT INTO ai_chats (title) VALUES ('Plan the GPU video')").run().lastInsertRowid);
+  db.prepare("INSERT INTO ai_messages (chat_id, role, content) VALUES (?, 'user', 'hi')").run(id);
+  assert.ok(listChats().some((c) => c.id === id));
+
+  assert.ok(setArchived(id, true).archived_at);
+  assert.ok(!listChats().some((c) => c.id === id));
+  assert.ok(listChats({ archived: true }).some((c) => c.id === id));
+  assert.equal(getChat(id).messages.length, 1, 'archiving keeps the messages');
+
+  assert.equal(setArchived(id, false).archived_at, null);
+  assert.ok(listChats().some((c) => c.id === id));
+
+  deleteChat(id);
+  assert.throws(() => getChat(id), /not found/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_messages WHERE chat_id = ?').get(id).n, 0);
+  assert.throws(() => deleteChat(id), /not found/);
+});

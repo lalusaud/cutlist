@@ -3372,7 +3372,9 @@ function chatMessagesHtml(chat) {
 
 async function renderAssistant(chatId) {
   clearTimeout(chatPoll);
-  const [providers, chats] = await Promise.all([api('/ai/providers'), api('/ai/chats')]);
+  const showArchived = new URLSearchParams(location.search).get('archived') === '1';
+  const [providers, open, archived] = await Promise.all([api('/ai/providers'), api('/ai/chats'), api('/ai/chats?archived=1')]);
+  const chats = showArchived ? archived : open;
   AI_PROVIDERS = providers;
   if (!providers.length) {
     view.innerHTML = `<header class="page-head"><div><h1>Assistant</h1><p class="sub">Ask in plain words; it works in Cutlist for you.</p></div></header>
@@ -3388,16 +3390,26 @@ async function renderAssistant(chatId) {
           <h1>Assistant</h1>
           <a class="btn primary sm" href="/assistant">${icon('plus')}New chat</a>
         </div>
+        ${showArchived ? `<a class="assist-back" href="${chat ? `/assistant/${chat.id}` : '/assistant'}">${icon('chevronLeft')}Archived chats <span class="count">${archived.length}</span></a>` : ''}
         ${chats.length > 5 ? `<label class="assist-search">${icon('search')}<input type="search" id="chat-search" placeholder="Search chats" aria-label="Search chats" autocomplete="off" /></label>` : ''}
-        ${chats.length ? `<ul id="chat-list">${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="/assistant/${c.id}" ${chat?.id === c.id ? 'aria-current="page"' : ''}>
-          <span class="un-title">${esc(c.title)}</span><span class="muted small">${esc(timeAgo(c.updated_at))}${c.provider ? ` · ${esc(c.provider)}` : ''}</span></a></li>`).join('')}</ul>`
-          : '<p class="muted small assist-none">No chats yet. Start one on the right.</p>'}
+        ${chats.length ? `<ul id="chat-list">${chats.map((c) => `<li><a class="${chat?.id === c.id ? 'active' : ''}" href="/assistant/${c.id}${showArchived ? '?archived=1' : ''}" ${chat?.id === c.id ? 'aria-current="page"' : ''}>
+          <span class="un-title">${esc(c.title)}</span><span class="muted small">${esc(timeAgo(c.updated_at))}${c.provider ? ` · ${esc(c.provider)}` : ''}</span></a>
+          <span class="chat-acts">
+            <button type="button" class="icon-action" data-chat-archive="${c.id}" data-archived="${c.archived_at ? '1' : ''}" title="${c.archived_at ? 'Unarchive' : 'Archive'}" aria-label="${c.archived_at ? 'Unarchive' : 'Archive'} “${esc(c.title)}”">${icon('archive')}</button>
+            <button type="button" class="icon-action danger" data-chat-delete="${c.id}" title="Delete" aria-label="Delete “${esc(c.title)}”">${icon('trash')}</button>
+          </span></li>`).join('')}</ul>`
+          : `<p class="muted small assist-none">${showArchived ? 'No archived chats.' : 'No chats yet. Start one on the right.'}</p>`}
+        ${!showArchived && archived.length ? `<a class="assist-archived-link" href="${chat ? `/assistant/${chat.id}` : '/assistant'}?archived=1">${icon('archive')}Archived <span class="count">${archived.length}</span></a>` : ''}
         <p class="muted small assist-note">It helps only with your videos, your channel and Cutlist: it adds videos, writes briefs, builds styles from a reference video and more. It never deletes.</p>
       </aside>
       <section class="assist-chat">
         <header class="assist-chat-head">
           <h2 title="${esc(chat?.title || 'New chat')}">${esc(chat?.title || 'New chat')}</h2>
           ${chat?.running ? `<span class="badge">${icon('loader', 'spin')}Working</span>` : ''}
+          ${chat?.archived_at ? '<span class="badge">Archived</span>' : ''}
+          ${chat ? `<span class="grow"></span>
+            <button type="button" class="btn ghost sm" data-chat-archive="${chat.id}" data-archived="${chat.archived_at ? '1' : ''}">${icon('archive')}${chat.archived_at ? 'Unarchive' : 'Archive'}</button>
+            <button type="button" class="btn ghost sm danger-btn" data-chat-delete="${chat.id}">${icon('trash')}Delete</button>` : ''}
         </header>
         <div class="chat-log" id="chat-log">${chat ? `<div class="assist-col">${chatMessagesHtml(chat)}</div>` : `
           <div class="assist-col assist-hello">
@@ -3495,6 +3507,33 @@ document.addEventListener('click', async (e) => {
   if (el.dataset.example) { const t = $('#chat-form')?.text; if (t) { t.value = el.dataset.example; t.focus(); } }
   else if (el.dataset.removeAtt) { pendingAttachments.splice(Number(el.dataset.removeAtt), 1); renderAttachments(); }
   else if (el.dataset.stopChat) { await api(`/ai/chats/${el.dataset.stopChat}/stop`, { method: 'POST' }).catch(() => {}); }
+});
+
+// Archive or delete a chat, from its row in the list or from its header.
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-chat-archive],[data-chat-delete]');
+  if (!el) return;
+  e.preventDefault();
+  const id = Number(el.dataset.chatArchive || el.dataset.chatDelete);
+  const [, , openId] = location.pathname.split('/');
+  const isOpen = Number(openId) === id;
+  const back = location.search.includes('archived=1') ? '/assistant?archived=1' : '/assistant';
+  try {
+    if (el.dataset.chatArchive) {
+      const unarchive = el.dataset.archived === '1';
+      await api(`/ai/chats/${id}`, { method: 'PATCH', body: { archived: !unarchive } });
+      toast(unarchive ? 'Chat moved back to your list' : 'Chat archived');
+      // An archived chat stays open where it is; a chat brought back opens in the main list.
+      if (unarchive && isOpen) navigate(`/assistant/${id}`); else router();
+    } else {
+      const title = el.closest('li')?.querySelector('.un-title')?.textContent || $('.assist-chat-head h2')?.textContent || 'this chat';
+      if (!confirm(`Delete “${title}”? Its messages are removed for good.`)) return;
+      await api(`/ai/chats/${id}`, { method: 'DELETE' });
+      if (String(localStorage.getItem(BUBBLE_KEY)) === String(id)) { localStorage.removeItem(BUBBLE_KEY); bubbleChat = null; }
+      toast('Chat deleted');
+      if (isOpen) navigate(back); else router();
+    }
+  } catch (err) { toast(err.message, 'err'); }
 });
 
 // ---------- floating assistant (every page) ----------

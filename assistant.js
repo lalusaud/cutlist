@@ -353,7 +353,35 @@ registerSchema(function assistantColumns() {
   if (!db.prepare('PRAGMA table_info(ai_chats)').all().some((c) => c.name === 'error')) db.exec('ALTER TABLE ai_chats ADD COLUMN error TEXT');
   // context: JSON { url, title, text } of the page the message was sent from (the floating assistant).
   if (!db.prepare('PRAGMA table_info(ai_messages)').all().some((c) => c.name === 'context')) db.exec('ALTER TABLE ai_messages ADD COLUMN context TEXT');
+  // archived_at: set when the user archives the chat; it leaves the list but keeps its messages.
+  if (!db.prepare('PRAGMA table_info(ai_chats)').all().some((c) => c.name === 'archived_at')) db.exec('ALTER TABLE ai_chats ADD COLUMN archived_at TEXT');
 });
+
+/** The chat list, newest first: the open chats, or only the archived ones. */
+export function listChats({ archived = false } = {}) {
+  return db.prepare(`
+    SELECT c.id, c.title, c.updated_at, c.archived_at, p.name AS provider FROM ai_chats c LEFT JOIN ai_providers p ON p.id = c.provider_id
+    WHERE c.archived_at IS ${archived ? 'NOT NULL' : 'NULL'}
+    ORDER BY c.updated_at DESC, c.id DESC LIMIT ${archived ? 200 : 50}`).all();
+}
+
+/** Archive a chat (it leaves the list, messages kept) or bring it back. */
+export function setArchived(id, archived) {
+  const c = chatRow(id);
+  if (!c) throw bad('Chat not found', 404);
+  // archived_at is not touched by new messages, so updated_at still sorts the list.
+  db.prepare(`UPDATE ai_chats SET archived_at = ${archived ? "COALESCE(archived_at, datetime('now'))" : 'NULL'} WHERE id = ?`).run(c.id);
+  return getChat(c.id);
+}
+
+/** Delete a chat and its messages for good; a reply still being worked out is stopped first. */
+export function deleteChat(id) {
+  const c = chatRow(id);
+  if (!c) throw bad('Chat not found', 404);
+  running.get(runKey(c.id))?.controller.abort();
+  db.prepare('DELETE FROM ai_chats WHERE id = ?').run(c.id);
+  return { ok: true };
+}
 
 // Our stored history in the OpenAI chat-completions shape. Images from tool results go in a
 // user message after the tool replies, since most servers only accept images from the user.
@@ -500,9 +528,7 @@ function parseContext(c) {
 export function registerAssistantRoutes({ route, readJson, port }) {
   API_BASE = `http://127.0.0.1:${port}/api`;
 
-  route('GET', '/api/ai/chats', () => db.prepare(`
-    SELECT c.id, c.title, c.updated_at, p.name AS provider FROM ai_chats c LEFT JOIN ai_providers p ON p.id = c.provider_id
-    ORDER BY c.updated_at DESC, c.id DESC LIMIT 50`).all());
+  route('GET', '/api/ai/chats', (_r, _p, url) => listChats({ archived: url.searchParams.get('archived') === '1' }));
 
   route('POST', '/api/ai/chats', async (req) => {
     const body = await readJson(req);
@@ -514,11 +540,13 @@ export function registerAssistantRoutes({ route, readJson, port }) {
 
   route('GET', '/api/ai/chats/:id', (_r, { id }) => getChat(id));
 
-  route('DELETE', '/api/ai/chats/:id', (_r, { id }) => {
-    running.get(runKey(id))?.controller.abort();
-    db.prepare('DELETE FROM ai_chats WHERE id = ?').run(Number(id));
-    return { ok: true };
+  route('PATCH', '/api/ai/chats/:id', async (req, { id }) => {
+    const body = await readJson(req);
+    if (!('archived' in body)) throw bad('Nothing to change');
+    return setArchived(id, !!body.archived);
   });
+
+  route('DELETE', '/api/ai/chats/:id', (_r, { id }) => deleteChat(id));
 
   // Send a message; the reply is worked out in the background and read by polling the chat.
   route('POST', '/api/ai/chats/:id/messages', async (req, { id }) => {
@@ -539,6 +567,7 @@ export function registerAssistantRoutes({ route, readJson, port }) {
     if (accounts) accounts.takeAiMessage(requestContext().user.id);
     addMessage(chat.id, { role: 'user', content: text + note, images, context, meta: files.length ? { attachments: files.map((f) => basename(f)) } : null });
     if (chat.title === 'New chat') db.prepare('UPDATE ai_chats SET title = ? WHERE id = ?').run(text.slice(0, 60), chat.id);
+    if (chat.archived_at) db.prepare('UPDATE ai_chats SET archived_at = NULL WHERE id = ?').run(chat.id);
     runChat(chat.id);
     return [202, getChat(chat.id)];
   });
