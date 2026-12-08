@@ -1,0 +1,11 @@
+# HTTPS for Cutlist on your own network. CUTLIST_HOSTNAME comes from .env (e.g. spark.local).
+# `tls internal` signs the certificate with Caddy's own local authority: trust its root once on
+# each device (see README), and the browser stops warning.
+{$CUTLIST_HOSTNAME} {
+	tls internal
+	encode zstd gzip
+	request_body {
+		max_size 600MB
+	}
+	reverse_proxy cutlist:4321
+}

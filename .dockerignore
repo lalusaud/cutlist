@@ -1,0 +1,10 @@
+.git
+.claude
+.DS_Store
+node_modules
+data
+data-*
+research
+.env
+*.log
+deploy/backups

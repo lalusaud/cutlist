@@ -13,3 +13,8 @@ data/styles/media/*
 # Channel research scrapes: regenerable working data, not app source
 research/
 data-hosted/
+
+# Deployment: secrets and the server's data
+.env
+deploy/data/
+deploy/backups/

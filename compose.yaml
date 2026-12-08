@@ -1,0 +1,40 @@
+# Cutlist on the DGX Spark: the app, and Caddy in front for HTTPS on your network.
+# Settings come from .env (copy .env.example). See "Deploying on the DGX Spark" in README.md.
+services:
+  cutlist:
+    build: .
+    image: cutlist:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CUTLIST_MODE: hosted
+      CUTLIST_DATA: /data
+      CUTLIST_TRUST_PROXY: "1"
+    volumes:
+      - ./deploy/data:/data
+    # Also reachable on the Spark itself (for `tailscale serve`, or an SSH tunnel), never the network.
+    ports:
+      - "127.0.0.1:4321:4321"
+    # Lets the container reach Ollama/vLLM running on the Spark as host.docker.internal.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [cutlist]
+    environment:
+      CUTLIST_HOSTNAME: ${CUTLIST_HOSTNAME:?set CUTLIST_HOSTNAME in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    # On with COMPOSE_PROFILES=caddy in .env; leave it out when Tailscale serve gives the HTTPS.
+    profiles: [caddy]
+
+volumes:
+  caddy_data:
+  caddy_config:

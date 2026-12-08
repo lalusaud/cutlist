@@ -80,6 +80,7 @@ The same code runs as a web app that creators sign up for. Set `CUTLIST_MODE=hos
 | Setting | What it is |
 |---|---|
 | `CUTLIST_MODE=hosted` | Turn on accounts and workspaces |
+| `CUTLIST_ALLOWED_EMAILS` | Only these addresses (comma-separated) can sign up; for a private server. Existing accounts still sign in |
 | `CUTLIST_PUBLIC_URL` | The address people use, e.g. `https://cutlist.example.com` (links in emails, Google redirects, secure cookies) |
 | `CUTLIST_DATA` | Where data lives (default `./data`); put it on a persistent disk and back it up |
 | `HOST`, `PORT` | Where to listen (default `0.0.0.0:4321` when hosted); put a proxy that terminates HTTPS in front |
@@ -97,6 +98,77 @@ CUTLIST_MODE=hosted CUTLIST_DATA=./data-hosted PORT=4400 CUTLIST_PUBLIC_URL=http
 ```
 
 Before inviting the public: Google must verify the OAuth client (YouTube's analytics scope is "sensitive"), and the app needs a privacy policy and terms that meet the YouTube API Services policies.
+
+## Deploying on the DGX Spark
+
+Cutlist runs on the Spark in hosted mode, in Docker, so it has a login and its own data. Caddy sits in front and serves it over HTTPS on your home network. Nothing is opened to the internet.
+
+**Files:** `Dockerfile` (Node 24 + ffmpeg), `compose.yaml` (the app and Caddy), `deploy/Caddyfile`, `.env.example` (settings), `deploy/backup.sh`. Data lives in `deploy/data/` on the Spark.
+
+### First time
+
+On the Spark (DGX OS comes with Docker):
+
+```bash
+git clone https://github.com/lalusaud/cutlist.git && cd cutlist
+cp .env.example .env && nano .env
+mkdir -p deploy/data
+docker compose up -d --build
+```
+
+In `.env`:
+
+- `CUTLIST_HOSTNAME` is the Spark's name on your network (`hostname` on the Spark, plus `.local`, e.g. `spark-1a2b.local`), and `CUTLIST_PUBLIC_URL` is `https://` plus that name.
+- `CUTLIST_ALLOWED_EMAILS` is your email, so only you can sign up.
+- `CUTLIST_AI_*` points at a model on the Spark. Ollama only listens on 127.0.0.1 by default, so Docker can't reach it: run `sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, then `sudo systemctl restart ollama`. Pick a model that supports tool calling.
+
+`deploy/data` must be writable by the container's user (uid 1000). It is if you made it as the Spark's first user; otherwise run `sudo chown 1000:1000 deploy/data`.
+
+Then open `https://<CUTLIST_HOSTNAME>` and sign up. Without `RESEND_API_KEY`, the confirmation link goes to `deploy/data/outbox.log` (`docker compose logs cutlist` shows it too).
+
+### Trust the certificate once per device
+
+Caddy signs the certificate with its own local authority. Copy its root to your Mac and trust it, and the browser stops warning:
+
+```bash
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt   # on the Spark
+scp <spark>:cutlist/caddy-root.crt . && sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain caddy-root.crt   # on the Mac
+```
+
+### Or: Tailscale instead of Caddy
+
+If the Spark is on your tailnet, Tailscale can give it a real certificate and reach it from anywhere you're signed in. Remove `COMPOSE_PROFILES=caddy` from `.env`, set `CUTLIST_PUBLIC_URL=https://<spark>.<tailnet>.ts.net`, then on the Spark:
+
+```bash
+sudo tailscale serve --bg 4321
+```
+
+### Updating
+
+```bash
+git pull && docker compose up -d --build
+```
+
+### Backups
+
+`./deploy/backup.sh` writes `deploy/backups/cutlist-<date>.tar.gz` while the app runs (it uses SQLite's backup, so the databases are consistent) and keeps the newest 14. Run it daily with `crontab -e`:
+
+```
+0 3 * * * cd /home/<you>/cutlist && ./deploy/backup.sh
+```
+
+Copy the backups off the Spark now and then. To restore: `docker compose down`, unpack the archive into `deploy/data/`, then `docker compose up -d`.
+
+### Bringing your Mac's data across
+
+Sign up on the Spark first; your workspace is `deploy/data/workspaces/1/`. Stop Cutlist on the Mac so its database is complete, then:
+
+```bash
+scp data/cutlist.db <spark>:cutlist/deploy/data/workspaces/1/cutlist.db   # from the Mac
+scp -r data/styles/ <spark>:cutlist/deploy/data/workspaces/1/
+```
+
+On the Spark, run `docker compose stop cutlist` before the copy and `docker compose start cutlist` after. Then connect YouTube again in Settings: the hosted app uses its own Google client, not the one on your Mac.
 
 ## Addresses
 

@@ -216,8 +216,16 @@ function useToken(token, kind) {
 
 // ---------- sign-up and sign-in ----------
 
+// CUTLIST_ALLOWED_EMAILS (comma-separated) closes sign-up to everyone else, for a private server.
+// People who already have an account can still sign in.
+const ALLOWED = String(process.env.CUTLIST_ALLOWED_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+function mayJoin(email) {
+  if (ALLOWED.length && !ALLOWED.includes(email)) throw bad('Sign-up is closed on this server', 403);
+}
+
 export async function signUp({ email, password, name }) {
   const e = validEmail(email);
+  mayJoin(e);
   const pw = validPassword(password);
   const nm = String(name ?? '').trim().slice(0, 80);
   if (byEmail.get(e)) throw bad('There is already an account with this email. Sign in, or reset the password.', 409);
@@ -356,6 +364,7 @@ export function userForGoogle({ sub, email, name }) {
     adb.prepare("UPDATE users SET google_sub = ?, email_verified_at = COALESCE(email_verified_at, datetime('now')), name = CASE WHEN name = '' THEN ? ELSE name END WHERE id = ?").run(sub, name, u.id);
     return userRow.get(u.id);
   }
+  mayJoin(email);
   const id = Number(adb.prepare("INSERT INTO users (email, name, google_sub, email_verified_at) VALUES (?, ?, ?, datetime('now'))").run(email, name, sub).lastInsertRowid);
   createWorkspace(id, name ? `${name}'s channel` : 'My channel');
   return userRow.get(id);
