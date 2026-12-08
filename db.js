@@ -87,9 +87,12 @@ export const db = {
 // ---------- the workspace's own folders ----------
 // Style themes and preview videos, and the assistant's frames and uploads, live next to the
 // workspace's database.
+// Hosted, styles are shared: their files live in the library (see library.js), not in a workspace.
+export const libraryDir = join(dataRoot, 'library');
+const stylesRoot = () => (HOSTED ? libraryDir : currentWs().dir);
 export const dataDir = () => currentWs().dir;
-export const stylesDir = () => { const d = join(currentWs().dir, 'styles'); mkdirSync(d, { recursive: true }); return d; };
-export const mediaDir = () => { const d = join(currentWs().dir, 'styles', 'media'); mkdirSync(d, { recursive: true }); return d; };
+export const stylesDir = () => { const d = join(stylesRoot(), 'styles'); mkdirSync(d, { recursive: true }); return d; };
+export const mediaDir = () => { const d = join(stylesRoot(), 'styles', 'media'); mkdirSync(d, { recursive: true }); return d; };
 
 // The assistant calls the app's own API over loopback. Hosted, those calls carry this
 // process's secret and say who they act for, instead of a session cookie.

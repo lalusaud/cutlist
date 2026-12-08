@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { extname } from 'node:path';
 import { withWorkspace, INTERNAL_KEY } from './db.js';
 import * as A from './accounts.js';
+import { libraryStore, ensureLibrary, syncWorkspace } from './library.js';
 
 const PUBLIC_ORIGIN = new URL(A.PUBLIC_URL).origin;
 // Files anyone may load: the sign-in page and what it needs.
@@ -15,11 +16,14 @@ const LOCAL_ONLY = [
   ['POST', /^\/api\/styles\/[^/]+\/reveal$/],        // show the theme file in Finder
   ['POST', /^\/api\/notify\/(test|check)$/],         // macOS notifications
   ['PUT', /^\/api\/ai\/settings$/],                  // a folder on this computer for the assistant
-  ['POST', /^\/api\/ai\/providers(\/test)?$/],       // the hosted model is set by the server
-  ['PUT', /^\/api\/ai\/providers\/[^/]+$/],
-  ['DELETE', /^\/api\/ai\/providers\/[^/]+$/],
   ['PUT', /^\/api\/youtube\/client$/],               // the hosted app has its own Google client
 ];
+
+// Shared things only admins change (see library.js). Changes run against the library, then
+// reach every workspace.
+const LIBRARY_WRITE = /^\/api\/(tags|styles|strategies)(\/|$)/;
+const PROVIDER_WRITE = /^\/api\/ai\/providers(\/|$)/;
+const READS = new Set(['GET', 'HEAD']);
 
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
@@ -65,7 +69,7 @@ function me(s) {
     user: A.publicUser(s.user),
     workspace: s.workspace ? { ...s.workspace, role: s.role } : null,
     workspaces: A.workspacesOf(s.user.id),
-    ai: { daily: A.AI_DAILY, used: A.aiUsedToday(s.user.id).messages },
+    ai: { daily: A.aiDaily(), used: A.aiUsedToday(s.user.id).messages },
     google: A.googleEnabled(),
   };
 }
@@ -119,6 +123,35 @@ async function signedInAuth(req, res, url, s) {
   return false;
 }
 
+// /admin's own endpoints: people, and who may sign up / how much the assistant may be used.
+async function adminRoutes(req, res, url, s) {
+  const p = url.pathname;
+  const m = req.method;
+  const user = p.match(/^\/api\/admin\/users\/(\d+)$/);
+  if (m === 'GET' && p === '/api/admin/users') return json(res, 200, A.listUsers());
+  if (m === 'POST' && p === '/api/admin/users') return json(res, 201, await A.adminCreateUser(await readJson(req)));
+  if (m === 'PUT' && user) return json(res, 200, await A.adminUpdateUser(user[1], await readJson(req), s.user));
+  if (m === 'DELETE' && user) return json(res, 200, A.adminDeleteUser(user[1], s.user));
+  if (m === 'GET' && p === '/api/admin/settings') return json(res, 200, A.serverSettings());
+  if (m === 'PUT' && p === '/api/admin/settings') return json(res, 200, A.saveServerSettings(await readJson(req)));
+  return json(res, 404, { error: 'Not found' });
+}
+
+/** Copy the shared library into every workspace. */
+export async function syncLibrary() {
+  for (const { id } of A.adb.prepare('SELECT id FROM workspaces ORDER BY id').all()) {
+    try { syncWorkspace(A.workspaceStore(id)); }
+    catch (e) { console.error(`[library → workspace ${id}]`, e.message); }
+  }
+}
+
+/** At start: make the library the first time (from the first workspace), then bring every workspace up to date. */
+export function startLibrary() {
+  const first = A.adb.prepare('SELECT id FROM workspaces ORDER BY id LIMIT 1').get();
+  if (ensureLibrary(first ? A.workspaceStore(first.id) : null)) console.log('Made the shared library' + (first ? ` from workspace ${first.id}` : ''));
+  return syncLibrary();
+}
+
 /**
  * Handle a request on the hosted app. `next` runs the normal app (routes, media, static files)
  * and is only called with a signed-in person's workspace selected.
@@ -138,18 +171,31 @@ export async function handleHosted(req, res, url, next) {
     if (!s) {
       if (p.startsWith('/api/') || p.startsWith('/media/')) return json(res, 401, { error: 'Sign in first' });
       if (PUBLIC_FILES.has(p)) return next(req, res, url);
-      return redirect(res, '/login.html');
+      // Back to the page they asked for once they're in.
+      const back = p + url.search;
+      return redirect(res, back === '/' ? '/login.html' : `/login.html?next=${encodeURIComponent(back)}`);
     }
     if (p.startsWith('/api/auth/') && await signedInAuth(req, res, url, s) !== false) return;
 
     if (LOCAL_ONLY.some(([m, re]) => m === req.method && re.test(p))) {
       return json(res, 404, { error: 'This only works in Cutlist on your own computer' });
     }
+    const admin = A.isAdmin(s.user);
+    if (p.startsWith('/api/admin/')) {
+      if (!admin) return json(res, 403, { error: 'Only admins can do this' });
+      return await adminRoutes(req, res, url, s);
+    }
     if (!s.workspace) return json(res, 403, { error: 'You are not in any workspace' });
+    const ctx = { user: s.user, workspace: s.workspace, role: s.role, tokenHash: s.tokenHash };
+    if (!READS.has(req.method) && (LIBRARY_WRITE.test(p) || PROVIDER_WRITE.test(p))) {
+      if (!admin) return json(res, 403, { error: 'Only admins can change this. Ask an admin to do it in Admin.' });
+      await withWorkspace(libraryStore(), () => next(req, res, url), ctx);
+      if (res.statusCode < 400) await syncLibrary();
+      return;
+    }
     // Static files carry no channel data; everything else runs inside the workspace.
     if (!p.startsWith('/api/') && !p.startsWith('/media/') && extname(p) && PUBLIC_FILES.has(p)) return next(req, res, url);
-    return withWorkspace(A.workspaceStore(s.workspace.id), () => next(req, res, url),
-      { user: s.user, workspace: s.workspace, role: s.role, tokenHash: s.tokenHash });
+    return withWorkspace(A.workspaceStore(s.workspace.id), () => next(req, res, url), ctx);
   } catch (e) {
     const status = e.status || 500;
     if (status === 500) console.error(e);

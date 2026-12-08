@@ -214,14 +214,14 @@ const TOOLS = [
     S({ name: str('Style name'), format: str('video or short'), theme: { type: 'object', description: 'The theme', additionalProperties: true } }, ['name', 'format', 'theme']),
     async ({ name, format, theme }) => {
       const s = await api('POST', '/styles', { name, format, theme });
-      return { result: { created: s.name, id: s.id, file: s.json_path }, ui: { text: `Created style “${s.name}”`, href: '/settings' } };
+      return { result: { created: s.name, id: s.id, file: s.json_path }, ui: { text: `Created style “${s.name}”`, href: '/admin/styles' } };
     }],
   ['update_style', "Change a style's name, format or theme (the theme is replaced as a whole).",
     S({ style: str('Style name or id'), name: str('New name'), format: str('video or short'), theme: { type: 'object', additionalProperties: true } }, ['style']),
     async (a) => {
       const old = byName(await api('GET', '/styles'), a.style, 'style');
       const s = await api('PUT', `/styles/${old.id}`, { name: a.name ?? old.name, format: a.format ?? old.format, theme: a.theme ?? old.theme });
-      return { result: { updated: s.name }, ui: { text: `Updated style “${s.name}”`, href: '/settings' } };
+      return { result: { updated: s.name }, ui: { text: `Updated style “${s.name}”`, href: '/admin/styles' } };
     }],
   ['set_style_preview', "Use a video file on this Mac as a style's preview video (copied into Cutlist).", S({ style: str('Style name or id'), file_path: str('Path to the video') }, ['style', 'file_path']),
     async ({ style, file_path }) => {
@@ -231,7 +231,7 @@ const TOOLS = [
       if (!type) throw bad('The preview must be mp4, webm, mov or m4v');
       const res = await fetch(`${API_BASE}/styles/${s.id}/preview`, { method: 'PUT', headers: { ...internalHeaders(), 'Content-Type': type, 'Content-Length': String(statSync(file).size) }, body: createReadStream(file), duplex: 'half' });
       if (!res.ok) throw bad((await res.json().catch(() => ({}))).error || 'Upload failed');
-      return { result: 'preview set', ui: { text: `Set the preview of “${s.name}”`, href: '/settings' } };
+      return { result: 'preview set', ui: { text: `Set the preview of “${s.name}”`, href: '/admin/styles' } };
     }],
   ['look_at_video', 'Look at a video file: returns its length, size and frame rate, and shows you evenly spaced frames from it. Use start/end (seconds) to look closer at one part.',
     S({ file_path: str('Path to the video'), frames: numP('How many frames, 1–12 (default 6)'), start: numP('Seconds, default 0'), end: numP('Seconds, default the end') }, ['file_path']),

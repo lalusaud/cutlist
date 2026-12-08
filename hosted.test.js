@@ -82,6 +82,7 @@ const lastLink = (kind, to) => outbox().split('--- ').filter((m) => m.includes(`
 test('signed out: pages go to sign-in, the API refuses', async () => {
   const anon = browser();
   assert.equal((await anon('GET', '/')).location, '/login.html');
+  assert.equal((await anon('GET', '/videos?status=Idea')).location, '/login.html?next=%2Fvideos%3Fstatus%3DIdea');
   assert.equal((await anon('GET', '/login.html')).status, 200);
   assert.equal((await anon('GET', '/api/videos')).status, 401);
   assert.equal((await anon('GET', '/media/styles/x.mp4')).status, 401);
@@ -115,7 +116,7 @@ test('requests from other sites and Mac-only features are refused', async () => 
   assert.equal((await evil('POST', '/api/auth/login', { email: 'alice@example.test', password: 'alice-password-1' })).status, 403);
   assert.equal((await alice('POST', '/api/notify/test', {})).status, 404);
   assert.equal((await alice('POST', '/api/videos/1/open', {})).status, 404);
-  assert.equal((await alice('POST', '/api/ai/providers', { name: 'x', base_url: 'http://169.254.169.254', model: 'm' })).status, 404);
+  assert.equal((await alice('POST', '/api/ai/providers', { name: 'x', base_url: 'http://169.254.169.254', model: 'm' })).status, 403, 'admins only');
   const forged = await fetch(`${B}/api/videos`, { headers: { 'x-cutlist-internal': 'guess', 'x-cutlist-user': '1', 'x-cutlist-workspace': '1' } });
   assert.equal(forged.status, 401);
 });

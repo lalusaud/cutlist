@@ -16,7 +16,7 @@ async function api(path, { method = 'GET', body } = {}) {
   });
   const data = await res.json().catch(() => ({}));
   // Hosted: the session ended (signed out elsewhere, or expired).
-  if (res.status === 401 && ME?.mode === 'hosted') { location.href = '/login.html'; return new Promise(() => {}); }
+  if (res.status === 401 && ME?.mode === 'hosted') { location.href = `/login.html?next=${encodeURIComponent(location.pathname + location.search)}`; return new Promise(() => {}); }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
@@ -26,6 +26,9 @@ let ME = null;
 ME = await api('/auth/me').catch(() => ({ mode: 'local' }));
 const HOSTED_UI = ME.mode === 'hosted';
 document.body.classList.toggle('hosted', HOSTED_UI);
+// Admins manage what everyone shares (styles, tags, strategies, AI, people). Locally, you are.
+const IS_ADMIN = !HOSTED_UI || !!ME.user?.is_admin;
+document.getElementById('nav-admin').hidden = !IS_ADMIN;
 
 let toastTimer;
 function toast(msg, kind = 'ok') {
@@ -85,6 +88,7 @@ const routes = {
   videos: renderVideos,
   video: renderVideoDetail,
   settings: renderSettings,
+  admin: renderAdmin,
   calendar: renderCalendar,
   analytics: renderAnalytics,
   growth: renderGrowth,
@@ -218,7 +222,7 @@ async function renderDashboard() {
               <span class="bar"><i style="width:${(t.count / maxTag) * 100}%;background:${esc(t.color)}"></i></span>
               <span class="bar-n">${t.count}</span></a></li>`).join('')}
           ${d.untagged ? `<li class="muted"><span class="bar-label">Untagged</span><span class="bar"></span><span class="bar-n">${d.untagged}</span></li>` : ''}
-        </ul>` : `<p class="muted">No tags yet — <a href="/settings">create some in Settings</a>.</p>`}
+        </ul>` : `<p class="muted">No tags yet${IS_ADMIN ? ' — <a href="/admin/tags">add some in Admin</a>' : ''}.</p>`}
       </section>
 
       <section class="card">
@@ -231,7 +235,7 @@ async function renderDashboard() {
               <span class="bar-label">${esc(s.name)}</span>
               <span class="bar"><i style="width:${(s.count / maxStyle) * 100}%"></i></span>
               <span class="bar-n">${s.count}</span></a></li>`).join('')}`).join('')}
-        </ul>` : `<p class="muted">No styles yet — <a href="/settings">add one in Settings</a>.</p>`}
+        </ul>` : `<p class="muted">No styles yet${IS_ADMIN ? ' — <a href="/admin/styles">add one in Admin</a>' : ''}.</p>`}
       </section>
     </div>
 
@@ -1216,13 +1220,13 @@ function analyticsEmpty(a, kind, days, period) {
 // ---------- settings ----------
 
 async function renderSettings() {
-  let goal, promo, aiSettings, yt;
-  [TEMPLATES, goal, promo, AI_PROVIDERS, aiSettings, yt] = await Promise.all([api('/checklist-templates'), api('/settings'), api('/promo-settings'), api('/ai/providers'), api('/ai/settings'), api('/youtube')]);
+  let goal, promo, yt;
+  [TEMPLATES, goal, promo, AI_PROVIDERS, yt] = await Promise.all([api('/checklist-templates'), api('/settings'), api('/promo-settings'), api('/ai/providers'), api('/youtube')]);
   const appliesText = (t) => t.applies_to === 'all' ? 'All videos'
     : `${t.applies_to === 'with_tag' ? 'Only videos tagged' : 'Videos not tagged'} ${t.tag_name ? tagChip({ name: t.tag_name, color: t.tag_color }) : '<span class="warn">(tag deleted)</span>'}`;
   view.innerHTML = `
     <header class="page-head">
-      <div><h1>Settings</h1><p class="sub">Manage your posting goal, tags, checklists and styles.</p></div>
+      <div><h1>Settings</h1><p class="sub">Your posting goal, promotion, YouTube and checklists.</p></div>
     </header>
 
     ${HOSTED_UI ? accountCard() : ''}
@@ -1246,48 +1250,7 @@ async function renderSettings() {
 
     ${youtubeCard(yt)}
 
-    ${HOSTED_UI ? hostedAiCard(AI_PROVIDERS) : aiProvidersCard(AI_PROVIDERS, aiSettings)}
-
-    <section class="card">
-      <h2>${icon('tag')}Tags</h2>
-      <form class="tag-form" id="tag-form">
-        <input type="color" name="color" value="${randomColor()}" aria-label="Tag colour" />
-        <input name="name" placeholder="New tag name, e.g. Livestream" maxlength="50" required autocomplete="off" />
-        <button class="btn primary">Add tag</button>
-      </form>
-      <ul class="tag-list" id="tag-list">
-        ${TAGS.map((t) => `
-          <li data-tag-row="${t.id}">
-            <input type="color" value="${esc(t.color)}" data-field="color" aria-label="Colour for ${esc(t.name)}" />
-            <input value="${esc(t.name)}" data-field="name" maxlength="50" aria-label="Tag name" />
-            <span class="muted nowrap">${t.video_count} video${t.video_count === 1 ? '' : 's'}</span>
-            <button class="btn primary sm" data-save-tag="${t.id}" hidden>${icon('check')}Save</button>
-            <button class="icon-action danger" data-delete-tag="${t.id}" title="Delete tag" aria-label="Delete tag">${icon('trash')}</button>
-          </li>`).join('') || '<li class="muted">No tags yet.</li>'}
-      </ul>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>${icon('target')}Strategies</h2>
-        <button class="btn primary sm" data-new-strategy>${icon('plus')}New strategy</button>
-      </div>
-      <p class="muted small-note">Why a video is made and who it's for. Each video picks a main strategy and an optional second one; their questions scope the video before it leaves Idea, and their steps are added to its checklist.</p>
-      ${STRATEGIES.length ? `<ul class="template-list strategy-list">
-        ${STRATEGIES.map((s) => `
-          <li>
-            <div class="tpl-main">
-              <div class="tpl-title"><strong>${esc(s.name)}</strong>${s.goal ? ` <span class="goal-chip">${esc(s.goal)}</span>` : ''}</div>
-              ${s.summary ? `<div class="muted small">${esc(s.summary)}</div>` : ''}
-              <div class="muted small tpl-meta">${s.questions.length} question${s.questions.length === 1 ? '' : 's'} · ${s.items.length} step${s.items.length === 1 ? '' : 's'} · on ${s.video_count} video${s.video_count === 1 ? '' : 's'}${s.measure ? ` · Measure: ${esc(s.measure)}` : ''}</div>
-            </div>
-            <div class="tpl-actions">
-              <button class="icon-action" data-edit-strategy="${s.id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
-              <button class="icon-action danger" data-delete-strategy="${s.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
-            </div>
-          </li>`).join('')}
-      </ul>` : '<p class="muted">No strategies yet.</p>'}
-    </section>
+    ${HOSTED_UI ? hostedAiCard(AI_PROVIDERS) : ''}
 
     <section class="card">
       <div class="card-head">
@@ -1311,20 +1274,7 @@ async function renderSettings() {
       </ul>` : '<p class="muted">No checklists yet.</p>'}
     </section>
 
-    <section class="card">
-      <h2>${icon('palette')}Styles</h2>
-      <p class="muted small-note">A style is a theme saved as a JSON file, with a preview video showing what it looks like.</p>
-      ${groupStyles(STYLES).map((grp) => `
-        <div class="style-group">
-          <div class="card-head">
-            <h3>${grp.label} <span class="count">${grp.items.length}</span></h3>
-            <button class="btn ghost sm" data-new-style="${grp.key}">${icon('plus')}New ${grp.key === 'short' ? 'Shorts' : 'video'} style</button>
-          </div>
-          ${grp.items.length
-            ? `<div class="style-grid">${grp.items.map((s) => styleCard(s, { manage: true })).join('')}</div>`
-            : `<p class="muted empty-group">No ${grp.label.toLowerCase()} styles yet.</p>`}
-        </div>`).join('')}
-    </section>`;
+    ${IS_ADMIN ? `<section class="card admin-pointer"><p>${icon('shield')}Styles, tags, strategies${HOSTED_UI ? ', the assistant\'s model and people' : ' and AI providers'} are in <a href="/admin">Admin</a>.</p></section>` : ''}`;
 
   $('#goal-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1337,7 +1287,33 @@ async function renderSettings() {
 
   bindPromoSettings();
   bindAiSettings();
+}
 
+// ---------- shared lists (shown in Admin) ----------
+
+function tagsCard() {
+  return `
+    <section class="card">
+      <h2>${icon('tag')}Tags</h2>
+      <form class="tag-form" id="tag-form">
+        <input type="color" name="color" value="${randomColor()}" aria-label="Tag colour" />
+        <input name="name" placeholder="New tag name, e.g. Livestream" maxlength="50" required autocomplete="off" />
+        <button class="btn primary">Add tag</button>
+      </form>
+      <ul class="tag-list" id="tag-list">
+        ${TAGS.map((t) => `
+          <li data-tag-row="${t.id}">
+            <input type="color" value="${esc(t.color)}" data-field="color" aria-label="Colour for ${esc(t.name)}" />
+            <input value="${esc(t.name)}" data-field="name" maxlength="50" aria-label="Tag name" />
+            <span class="muted nowrap">${t.video_count} video${t.video_count === 1 ? '' : 's'}</span>
+            <button class="btn primary sm" data-save-tag="${t.id}" hidden>${icon('check')}Save</button>
+            <button class="icon-action danger" data-delete-tag="${t.id}" title="Delete tag" aria-label="Delete tag">${icon('trash')}</button>
+          </li>`).join('') || '<li class="muted">No tags yet.</li>'}
+      </ul>
+    </section>`;
+}
+
+function bindTagsCard() {
   $('#tag-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -1355,6 +1331,49 @@ async function renderSettings() {
   $('#tag-list').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); e.target.closest('[data-tag-row]')?.querySelector('[data-save-tag]').click(); }
   });
+}
+
+function strategiesCard() {
+  return `
+    <section class="card">
+      <div class="card-head">
+        <h2>${icon('target')}Strategies</h2>
+        <button class="btn primary sm" data-new-strategy>${icon('plus')}New strategy</button>
+      </div>
+      <p class="muted small-note">Why a video is made and who it's for. Each video picks a main strategy and an optional second one; their questions scope the video before it leaves Idea, and their steps are added to its checklist.</p>
+      ${STRATEGIES.length ? `<ul class="template-list strategy-list">
+        ${STRATEGIES.map((s) => `
+          <li>
+            <div class="tpl-main">
+              <div class="tpl-title"><strong>${esc(s.name)}</strong>${s.goal ? ` <span class="goal-chip">${esc(s.goal)}</span>` : ''}</div>
+              ${s.summary ? `<div class="muted small">${esc(s.summary)}</div>` : ''}
+              <div class="muted small tpl-meta">${s.questions.length} question${s.questions.length === 1 ? '' : 's'} · ${s.items.length} step${s.items.length === 1 ? '' : 's'} · on ${s.video_count} video${s.video_count === 1 ? '' : 's'}${s.measure ? ` · Measure: ${esc(s.measure)}` : ''}</div>
+            </div>
+            <div class="tpl-actions">
+              <button class="icon-action" data-edit-strategy="${s.id}" title="Edit" aria-label="Edit">${icon('edit')}</button>
+              <button class="icon-action danger" data-delete-strategy="${s.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
+            </div>
+          </li>`).join('')}
+      </ul>` : '<p class="muted">No strategies yet.</p>'}
+    </section>`;
+}
+
+function stylesCard() {
+  return `
+    <section class="card">
+      <h2>${icon('palette')}Styles</h2>
+      <p class="muted small-note">A style is a theme saved as a JSON file, with a preview video showing what it looks like.</p>
+      ${groupStyles(STYLES).map((grp) => `
+        <div class="style-group">
+          <div class="card-head">
+            <h3>${grp.label} <span class="count">${grp.items.length}</span></h3>
+            <button class="btn ghost sm" data-new-style="${grp.key}">${icon('plus')}New ${grp.key === 'short' ? 'Shorts' : 'video'} style</button>
+          </div>
+          ${grp.items.length
+            ? `<div class="style-grid">${grp.items.map((s) => styleCard(s, { manage: true })).join('')}</div>`
+            : `<p class="muted empty-group">No ${grp.label.toLowerCase()} styles yet.</p>`}
+        </div>`).join('')}
+    </section>`;
 }
 
 function styleCard(s, { manage }) {
@@ -2216,13 +2235,13 @@ function bindYouTubeCard() {
   });
 }
 
-function aiProvidersCard(list, aiSettings) {
+function aiProvidersCard(list, aiSettings = null) {
   return `<section class="card">
     <div class="card-head">
       <h2>${icon('sparkles')}AI providers</h2>
       <button class="btn primary sm" data-new-provider>${icon('plus')}Add provider</button>
     </div>
-    <p class="muted small-note">Any server that speaks the OpenAI chat API: a model on your DGX Spark through Ollama (<code>http://spark:11434/v1</code>), vLLM or Open WebUI (<code>https://…/api</code>), LM Studio, or a hosted service like OpenRouter. The model needs tool calling for the <a href="/assistant">Assistant</a> to change things, and image input to read a reference video. Keys stay in Cutlist's database on this Mac.</p>
+    <p class="muted small-note">Any server that speaks the OpenAI chat API: a model on your DGX Spark through Ollama (<code>http://spark:11434/v1</code>), vLLM or Open WebUI (<code>https://…/api</code>), LM Studio, or a hosted service like OpenRouter. The model needs tool calling for the <a href="/assistant">Assistant</a> to change things, and image input to read a reference video. ${HOSTED_UI ? 'Everyone on this server uses the default provider. Keys stay on the server and are never shown again.' : "Keys stay in Cutlist's database on this Mac."}</p>
     ${list.length ? `<ul class="template-list">${list.map((p) => `
       <li>
         <div class="tpl-main">
@@ -2236,12 +2255,12 @@ function aiProvidersCard(list, aiSettings) {
           <button class="icon-action danger" data-delete-provider="${p.id}" title="Delete" aria-label="Delete">${icon('trash')}</button>
         </div>
       </li>`).join('')}</ul>` : '<p class="muted">No providers yet.</p>'}
-    <form class="goal-form ai-root-form" id="ai-root-form">
+    ${aiSettings ? `<form class="goal-form ai-root-form" id="ai-root-form">
       <label class="grow">Folder the assistant may read
         <input name="files_root" value="${esc(aiSettings.files_root)}" spellcheck="false" autocomplete="off" /></label>
       <button class="btn ghost">Save folder</button>
     </form>
-    <p class="muted small-note goal-note">The assistant can list and read text files, look at videos and images inside this folder and in files you attach. It can add and edit videos, briefs, styles, posts and numbers, but it can't delete anything.</p>
+    <p class="muted small-note goal-note">The assistant can list and read text files, look at videos and images inside this folder and in files you attach. It can add and edit videos, briefs, styles, posts and numbers, but it can't delete anything.</p>` : ''}
   </section>`;
 }
 
@@ -2354,6 +2373,193 @@ document.addEventListener('click', async (e) => {
     }
   } catch (err) { toast(err.message, 'err'); }
 });
+
+// ---------- admin ----------
+// What everyone shares: styles, tags, strategies and the AI model; hosted, also people and
+// who may sign up. Only admins open it (the server refuses everyone else's changes too).
+
+const ADMIN_TABS = [
+  ['users', 'Users', 'users', true],
+  ['styles', 'Styles', 'palette'],
+  ['tags', 'Tags', 'tag'],
+  ['strategies', 'Strategies', 'target'],
+  ['ai', 'AI', 'sparkles'],
+  ['signup', 'Sign-up', 'shield', true],
+].filter(([, , , hostedOnly]) => HOSTED_UI || !hostedOnly);
+
+async function renderAdmin(tab) {
+  if (!IS_ADMIN) {
+    view.innerHTML = `<div class="empty"><h2>Admins only</h2><p>Ask an admin if a style, tag or strategy needs changing.</p></div>`;
+    return;
+  }
+  const current = ADMIN_TABS.find(([key]) => key === tab)?.[0] || ADMIN_TABS[0][0];
+  if (tab !== current) history.replaceState(null, '', `/admin/${current}`);
+  let body = '';
+  let bind = () => {};
+  if (current === 'users') {
+    ADMIN_USERS = await api('/admin/users');
+    body = usersCard(ADMIN_USERS);
+  } else if (current === 'styles') body = stylesCard();
+  else if (current === 'tags') { body = tagsCard(); bind = bindTagsCard; }
+  else if (current === 'strategies') body = strategiesCard();
+  else if (current === 'ai') {
+    const [providers, aiSettings, server] = await Promise.all([api('/ai/providers'), HOSTED_UI ? null : api('/ai/settings'), HOSTED_UI ? api('/admin/settings') : null]);
+    AI_PROVIDERS = providers;
+    body = aiProvidersCard(providers, aiSettings) + (server ? aiLimitCard(server) : '');
+    bind = () => { bindAiSettings(); bindAiLimit(); };
+  } else if (current === 'signup') {
+    body = signupCard(await api('/admin/settings'));
+    bind = bindSignup;
+  }
+  view.innerHTML = `
+    <header class="page-head">
+      <div><h1>Admin</h1><p class="sub">${HOSTED_UI ? 'Shared by everyone on this server: changes here reach every workspace.' : 'Styles, tags, strategies and AI providers.'}</p></div>
+    </header>
+    <div class="admin-tabs" role="navigation" aria-label="Admin sections">
+      ${ADMIN_TABS.map(([key, label, ic]) => `<a href="/admin/${key}" class="${key === current ? 'active' : ''}"${key === current ? ' aria-current="page"' : ''}>${icon(ic)}${label}</a>`).join('')}
+    </div>
+    ${HOSTED_UI && ['tags', 'strategies'].includes(current) ? '<p class="muted small-note">Video counts are for your own workspace.</p>' : ''}
+    ${body}`;
+  bind();
+}
+
+let ADMIN_USERS = [];
+const dateOnly = (iso) => (iso ? new Date(iso.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+
+function usersCard(users) {
+  return `<section class="card">
+    <div class="card-head">
+      <h2>${icon('users')}Users <span class="count">${users.length}</span></h2>
+      <button class="btn primary sm" data-new-user>${icon('plus')}Add user</button>
+    </div>
+    <table class="videos users-table">
+      <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Workspace</th><th>Joined</th><th>Last sign-in</th><th></th></tr></thead>
+      <tbody>${users.map((u) => `
+        <tr>
+          <td>${esc(u.name || '—')}${u.id === ME.user.id ? ' <span class="muted small">(you)</span>' : ''}</td>
+          <td>${esc(u.email)}${u.verified ? '' : ' <span class="badge warn">Not confirmed</span>'}</td>
+          <td>${u.is_admin ? `<span class="badge ok" title="${u.admin_from_env ? 'Set by CUTLIST_ADMIN_EMAILS' : ''}">Admin${u.admin_from_env ? ' (.env)' : ''}</span>` : '<span class="muted">Member</span>'}</td>
+          <td class="muted">${u.workspaces.map(esc).join(', ') || '—'}</td>
+          <td class="muted nowrap">${dateOnly(u.created_at)}</td>
+          <td class="muted nowrap">${u.last_login_at ? timeAgo(u.last_login_at) : 'Never'}</td>
+          <td class="row-actions">
+            <button class="icon-action" data-edit-user="${u.id}" title="Edit" aria-label="Edit ${esc(u.email)}">${icon('edit')}</button>
+            ${u.id === ME.user.id ? '' : `<button class="icon-action danger" data-delete-user="${u.id}" title="Delete" aria-label="Delete ${esc(u.email)}">${icon('trash')}</button>`}
+          </td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </section>`;
+}
+
+document.body.insertAdjacentHTML('beforeend', `<dialog id="user-dialog">
+  <form id="user-form" method="dialog">
+    <h2 id="user-dialog-title">Add user</h2>
+    <label>Name <input name="name" maxlength="80" autocomplete="off" /></label>
+    <label>Email <input name="email" type="email" required autocomplete="off" /></label>
+    <label><span id="user-pw-label">Password</span> <input name="password" type="password" minlength="10" autocomplete="new-password" /></label>
+    <small class="muted" id="user-pw-note"></small>
+    <label class="inline-check"><input type="checkbox" name="is_admin" /> Admin: can manage people, styles, tags, strategies and AI</label>
+    <small class="muted" id="user-admin-note"></small>
+    <p class="form-error" id="user-form-error"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>`);
+const userDialog = $('#user-dialog');
+const userForm = $('#user-form');
+let editingUser = null;
+
+function openUserDialog(u = null) {
+  editingUser = u;
+  userForm.reset();
+  $('#user-dialog-title').textContent = u ? `Edit ${u.name || u.email}` : 'Add user';
+  $('#user-form-error').textContent = '';
+  userForm.password.required = !u;
+  $('#user-pw-label').textContent = u ? 'New password' : 'Password';
+  $('#user-pw-note').textContent = u ? 'Leave empty to keep their password. A new one signs them out everywhere.' : 'At least 10 characters. Give it to them yourself; their email counts as confirmed.';
+  if (u) { userForm.name.value = u.name; userForm.email.value = u.email; userForm.is_admin.checked = u.is_admin; }
+  const locked = u && (u.admin_from_env || (u.id === ME.user.id && u.is_admin));
+  userForm.is_admin.disabled = !!locked;
+  $('#user-admin-note').textContent = u?.admin_from_env ? 'An admin because CUTLIST_ADMIN_EMAILS lists this email.' : locked ? "You can't remove your own admin rights." : '';
+  userDialog.showModal();
+}
+
+userForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(userForm);
+  const body = { name: fd.get('name'), email: fd.get('email') };
+  if (!userForm.is_admin.disabled) body.is_admin = userForm.is_admin.checked;
+  if (fd.get('password')) body.password = fd.get('password');
+  try {
+    if (editingUser) await api(`/admin/users/${editingUser.id}`, { method: 'PUT', body });
+    else await api('/admin/users', { method: 'POST', body });
+    userDialog.close();
+    toast(editingUser ? 'User saved' : 'User added');
+    router();
+  } catch (err) { $('#user-form-error').textContent = err.message; }
+});
+
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-new-user],[data-edit-user],[data-delete-user]');
+  if (!el) return;
+  const d = el.dataset;
+  const find = (id) => ADMIN_USERS.find((u) => u.id === Number(id));
+  try {
+    if ('newUser' in d) openUserDialog();
+    else if (d.editUser) openUserDialog(find(d.editUser));
+    else if (d.deleteUser) {
+      const u = find(d.deleteUser);
+      if (!confirm(`Delete ${u.email}? Their workspace and all its videos are deleted too, unless someone else owns it. This can't be undone.`)) return;
+      await api(`/admin/users/${u.id}`, { method: 'DELETE' });
+      toast('User deleted');
+      router();
+    }
+  } catch (err) { toast(err.message, 'err'); }
+});
+
+function aiLimitCard(server) {
+  return `<section class="card">
+    <h2>${icon('activity')}Daily limit</h2>
+    <form class="goal-form" id="ai-limit-form">
+      <label>Assistant messages per person per day <input type="number" name="ai_daily" min="1" max="10000" value="${server.ai_daily}" /></label>
+      <button class="btn primary">Save limit</button>
+    </form>
+    <p class="muted small-note goal-note">Counts reset at midnight UTC.</p>
+  </section>`;
+}
+
+function bindAiLimit() {
+  $('#ai-limit-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('/admin/settings', { method: 'PUT', body: { ai_daily: Number(e.target.ai_daily.value) } }); toast('Limit saved'); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+function signupCard(server) {
+  return `<section class="card">
+    <h2>${icon('shield')}Who can sign up</h2>
+    <form id="signup-form" class="signup-form">
+      <label>Allowed emails, one per line
+        <textarea name="allowed_emails" rows="6" spellcheck="false" placeholder="you@example.com">${esc(server.allowed_emails.join('\n'))}</textarea></label>
+      <p class="muted small-note">${server.allowed_emails.length
+        ? 'Only these addresses can make an account. People who already have one can still sign in.'
+        : '<strong>Anyone who can reach this server can sign up.</strong> Add emails to close it.'} You can also add people yourself under <a href="/admin/users">Users</a>.</p>
+      <button class="btn primary">Save</button>
+    </form>
+  </section>`;
+}
+
+function bindSignup() {
+  $('#signup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await api('/admin/settings', { method: 'PUT', body: { allowed_emails: e.target.allowed_emails.value } }); toast('Sign-up list saved'); router(); }
+    catch (err) { toast(err.message, 'err'); }
+  });
+}
 
 // ---------- Assistant ----------
 

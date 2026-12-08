@@ -21,6 +21,7 @@
       <a href="/assistant" data-nav="assistant"><span data-icon="sparkles"></span>Assistant</a>
       <a href="/analytics" data-nav="analytics"><span data-icon="chart"></span>Analytics</a>
       <a href="/settings" data-nav="settings"><span data-icon="settings"></span>Settings</a>
+      <a href="/admin" data-nav="admin" id="nav-admin" hidden><span data-icon="shield"></span>Admin</a>
     </nav>
     <p class="sidebar-foot">Local &amp; private · runs on this Mac</p>
   </aside>
@@ -63,7 +64,7 @@
       <fieldset>
         <legend>Tags</legend>
         <div id="tag-picker" class="tag-picker"></div>
-        <small id="tag-picker-empty" hidden>No tags yet. Create them in <a href="/settings">Settings</a>.</small>
+        <small id="tag-picker-empty" hidden>No tags yet. Admins add them in <a href="/admin/tags">Admin</a>.</small>
       </fieldset>
       <label id="parent-wrap" hidden>Promotes
         <select name="parent_id"></select>
@@ -72,7 +73,7 @@
       <fieldset>
         <legend>Styles</legend>
         <div id="style-picker" class="style-picker"></div>
-        <small id="style-picker-empty" hidden>No styles yet. Add them in <a href="/settings">Settings</a>.</small>
+        <small id="style-picker-empty" hidden>No styles yet. Admins add them in <a href="/admin/styles">Admin</a>.</small>
       </fieldset>
       <p class="form-error" id="video-form-error" role="alert"></p>
       <div class="dialog-actions">

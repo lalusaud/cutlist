@@ -73,22 +73,24 @@ The same code runs as a web app that creators sign up for. Set `CUTLIST_MODE=hos
 - **Accounts.** People sign up with an email and password (confirmed by an emailed link, resettable by email) or with Google. Sessions are HttpOnly cookies; passwords are hashed with scrypt; sign-in, sign-up and reset are rate-limited.
 - **One workspace per creator, one database per workspace.** Each workspace (a channel) has its own SQLite file and folders under `data/workspaces/<id>/`; every request runs against the signed-in person's file only, so one creator's queries cannot reach another's data. People, sessions and memberships live in `data/accounts.db`. Deleting an account deletes the workspaces only it owns, files and all.
 - **Mac-only features are off.** Opening folders in Finder, notifications, and reading files on the server's disk. The assistant reads only files attached in that workspace. The resources folder is kept as a note.
-- **One hosted AI model**, paid for by you, with a daily message limit per person. Creators can't add their own providers (a server that fetches any URL it is given can be turned against its own network).
+- **Admins and a shared library.** Admins (`CUTLIST_ADMIN_EMAILS`, plus anyone an admin promotes) manage everything at **/admin**: people (add, edit, make admin, delete), styles, tags, strategies, the AI providers and daily limit, and who may sign up. Only admins can change these; the server refuses everyone else. Styles, tags, strategies and providers are shared: they live in `data/library/` and every change is copied into each workspace with the same ids, so videos keep their links. The first time it runs, the library starts as a copy of the first workspace's styles, tags and strategies, plus the model from `.env`.
+- **AI providers set by admins**, paid for by you, with a daily message limit per person. Creators can't add their own (a server that fetches any URL it is given can be turned against its own network). Keys stay in the library and never reach a workspace or the browser.
 - **YouTube** connects with the app's own Google client (the same one used for Google sign-in).
 - Requests from other sites are refused, and the usual security headers are sent.
 
 | Setting | What it is |
 |---|---|
 | `CUTLIST_MODE=hosted` | Turn on accounts and workspaces |
-| `CUTLIST_ALLOWED_EMAILS` | Only these addresses (comma-separated) can sign up; for a private server. Existing accounts still sign in |
+| `CUTLIST_ADMIN_EMAILS` | These addresses (comma-separated) are always admins. Admins can make others admins in /admin |
+| `CUTLIST_ALLOWED_EMAILS` | Only these addresses (comma-separated) can sign up; for a private server. Existing accounts still sign in. Only the starting value: after the first run, admins edit the list in Admin → Sign-up |
 | `CUTLIST_PUBLIC_URL` | The address people use, e.g. `https://cutlist.example.com` (links in emails, Google redirects, secure cookies) |
 | `CUTLIST_DATA` | Where data lives (default `./data`); put it on a persistent disk and back it up |
 | `HOST`, `PORT` | Where to listen (default `0.0.0.0:4321` when hosted); put a proxy that terminates HTTPS in front |
 | `CUTLIST_TRUST_PROXY=1` | Read the visitor's address from `X-Forwarded-For` (for rate limits) when behind a proxy |
 | `RESEND_API_KEY`, `MAIL_FROM` | Send email through Resend. Without a key, emails are written to `data/outbox.log` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A Google OAuth client of type **Web application**, with redirect URIs `<public url>/api/auth/google/callback` and `<public url>/api/youtube/callback`. Optional: without it, email sign-in only |
-| `CUTLIST_AI_BASE_URL`, `CUTLIST_AI_KEY`, `CUTLIST_AI_MODEL` | The hosted model (any OpenAI-compatible API); `CUTLIST_AI_VISION=1` if it reads images |
-| `CUTLIST_AI_DAILY_MESSAGES` | Messages per person per day (default 40) |
+| `CUTLIST_AI_BASE_URL`, `CUTLIST_AI_KEY`, `CUTLIST_AI_MODEL` | The first AI provider (any OpenAI-compatible API); `CUTLIST_AI_VISION=1` if it reads images. Only read when the library is made; after that, admins manage providers in Admin → AI |
+| `CUTLIST_AI_DAILY_MESSAGES` | Messages per person per day (default 40), until an admin changes it in Admin → AI |
 | `CUTLIST_MAX_UPLOAD_MB` | Largest file a creator can attach (default 500) |
 
 Try it locally:
@@ -119,7 +121,7 @@ docker compose up -d --build
 In `.env`:
 
 - `CUTLIST_HOSTNAME` is the Spark's name on your network (`hostname` on the Spark, plus `.local`, e.g. `spark-1a2b.local`), and `CUTLIST_PUBLIC_URL` is `https://` plus that name.
-- `CUTLIST_ALLOWED_EMAILS` is your email, so only you can sign up.
+- `CUTLIST_ADMIN_EMAILS` and `CUTLIST_ALLOWED_EMAILS` are your email, so you are the admin and only you can sign up. Add other people later in **/admin**.
 - `CUTLIST_AI_*` points at a model on the Spark. Ollama only listens on 127.0.0.1 by default, so Docker can't reach it: run `sudo systemctl edit ollama`, add `Environment="OLLAMA_HOST=0.0.0.0"` under `[Service]`, then `sudo systemctl restart ollama`. Pick a model that supports tool calling.
 
 `deploy/data` must be writable by the container's user (uid 1000). It is if you made it as the Spark's first user; otherwise run `sudo chown 1000:1000 deploy/data`.

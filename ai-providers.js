@@ -1,15 +1,10 @@
 // AI providers: any server that speaks the OpenAI chat-completions API — a model on the
 // DGX Spark through Ollama, vLLM or Open WebUI, LM Studio, OpenRouter and so on.
-// The API key stays in the local database and is never sent back to the browser.
-import { db, registerSchema, HOSTED } from './db.js';
-
-// Hosted, everyone uses the one model the server is set up with (and pays for):
-// CUTLIST_AI_BASE_URL, CUTLIST_AI_KEY, CUTLIST_AI_MODEL, CUTLIST_AI_VISION=1.
-export const HOSTED_PROVIDER = HOSTED ? {
-  id: 0, name: process.env.CUTLIST_AI_NAME || 'Cutlist AI',
-  base_url: String(process.env.CUTLIST_AI_BASE_URL || '').replace(/\/+$/, ''), api_key: process.env.CUTLIST_AI_KEY || '',
-  model: process.env.CUTLIST_AI_MODEL || '', vision: process.env.CUTLIST_AI_VISION === '1', is_default: 1,
-} : null;
+// The API key stays in the database and is never sent back to the browser.
+// Hosted, the providers are shared by everyone and kept in the library (see library.js); only
+// admins change them. The library starts with the model from .env (CUTLIST_AI_BASE_URL, …).
+import { db, registerSchema } from './db.js';
+import { inLibrary } from './library.js';
 
 registerSchema(function providersSchema() {
   db.exec(`
@@ -32,19 +27,15 @@ const bad = (m, status = 400) => { const e = new Error(m); e.status = status; re
 // What the browser sees: everything but the key, plus a hint of which key is saved.
 const publicRow = ({ api_key, ...p }) => ({ ...p, vision: !!p.vision, is_default: !!p.is_default, has_key: !!api_key, key_hint: api_key ? `…${api_key.slice(-4)}` : '' });
 
-export const listProviders = () => HOSTED_PROVIDER
-  ? (HOSTED_PROVIDER.base_url && HOSTED_PROVIDER.model ? [publicRow(HOSTED_PROVIDER)] : [])
-  : db.prepare('SELECT * FROM ai_providers ORDER BY is_default DESC, name').all().map(publicRow);
+export const listProviders = () => inLibrary(() =>
+  db.prepare('SELECT * FROM ai_providers ORDER BY is_default DESC, name').all().map(publicRow));
 
 // The full row, key included, for the server's own calls.
-export function getProvider(id) {
-  if (HOSTED_PROVIDER) {
-    if (!HOSTED_PROVIDER.base_url || !HOSTED_PROVIDER.model) throw bad('The assistant is not set up on this server yet', 503);
-    return HOSTED_PROVIDER;
-  }
+export const getProvider = (id) => inLibrary(() => providerRow(id));
+function providerRow(id) {
   const row = id ? db.prepare('SELECT * FROM ai_providers WHERE id = ?').get(Number(id))
     : db.prepare('SELECT * FROM ai_providers ORDER BY is_default DESC, id LIMIT 1').get();
-  if (!row) throw bad(id ? 'That AI provider no longer exists' : 'Add an AI provider in Settings first', id ? 404 : 400);
+  if (!row) throw bad(id ? 'That AI provider no longer exists' : 'Add an AI provider in Admin → AI first', id ? 404 : 400);
   return { ...row, vision: !!row.vision };
 }
 

@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { dataRoot, openWorkspace, closeWorkspace, withWorkspace } from './db.js';
 import { sendMail } from './mail.js';
+import { syncWorkspace } from './library.js';
 
 const scrypt = promisify(scryptCb);
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -69,13 +70,53 @@ adb.exec(`
     tokens   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, day)
   );
+  -- Server-wide settings admins change in /admin: allowed_emails (JSON list), ai_daily_messages.
+  CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
+if (!adb.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'is_admin')) {
+  adb.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
+}
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const now = () => Date.now();
 const userRow = adb.prepare('SELECT * FROM users WHERE id = ?');
 const byEmail = adb.prepare('SELECT * FROM users WHERE email = ?');
-export const publicUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, verified: !!u.email_verified_at, has_password: !!u.password_hash, google: !!u.google_sub });
+export const publicUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, verified: !!u.email_verified_at, has_password: !!u.password_hash, google: !!u.google_sub, is_admin: isAdmin(u) });
+
+// ---------- admins and server settings ----------
+
+// CUTLIST_ADMIN_EMAILS (comma-separated) are always admins; admins can make others admins in /admin.
+const ADMIN_EMAILS = String(process.env.CUTLIST_ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+export const adminFromEnv = (u) => !!u && ADMIN_EMAILS.includes(String(u.email).toLowerCase());
+export const isAdmin = (u) => !!u && (!!u.is_admin || adminFromEnv(u));
+
+const getSetting = (key) => adb.prepare('SELECT value FROM server_settings WHERE key = ?').get(key)?.value;
+const setSetting = (key, value) => adb.prepare('INSERT INTO server_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+
+// Who may sign up. Starts as CUTLIST_ALLOWED_EMAILS; admins edit it in /admin. Empty: anyone.
+const envList = (v) => String(v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+if (getSetting('allowed_emails') === undefined) setSetting('allowed_emails', JSON.stringify(envList(process.env.CUTLIST_ALLOWED_EMAILS)));
+export const allowedEmails = () => { try { return JSON.parse(getSetting('allowed_emails') || '[]'); } catch { return []; } };
+// Assistant messages per person per day. Starts as CUTLIST_AI_DAILY_MESSAGES (default 40).
+export const aiDaily = () => Number(getSetting('ai_daily_messages')) || Number(process.env.CUTLIST_AI_DAILY_MESSAGES) || 40;
+
+export function serverSettings() {
+  return { allowed_emails: allowedEmails(), ai_daily: aiDaily() };
+}
+export function saveServerSettings(body) {
+  if ('allowed_emails' in body) {
+    const raw = Array.isArray(body.allowed_emails) ? body.allowed_emails : String(body.allowed_emails ?? '').split(/[\s,;]+/);
+    const list = [...new Set(raw.map((s) => String(s).trim().toLowerCase()).filter(Boolean))];
+    for (const e of list) validEmail(e);
+    setSetting('allowed_emails', JSON.stringify(list));
+  }
+  if ('ai_daily' in body) {
+    const n = Math.floor(Number(body.ai_daily));
+    if (!(n >= 1 && n <= 10000)) throw bad('Daily messages must be between 1 and 10000');
+    setSetting('ai_daily_messages', n);
+  }
+  return serverSettings();
+}
 
 // ---------- passwords ----------
 
@@ -127,7 +168,7 @@ export const workspaceStore = (id) => openWorkspace(workspaceDir(id));
 export function createWorkspace(userId, name) {
   const id = Number(adb.prepare('INSERT INTO workspaces (name) VALUES (?)').run(String(name).slice(0, 80) || 'My channel').lastInsertRowid);
   adb.prepare("INSERT INTO memberships (workspace_id, user_id, role) VALUES (?, ?, 'owner')").run(id, userId);
-  workspaceStore(id); // creates the database with its tables and starter data
+  syncWorkspace(workspaceStore(id)); // creates the database, with the shared styles, tags and strategies
   return id;
 }
 
@@ -218,9 +259,10 @@ function useToken(token, kind) {
 
 // CUTLIST_ALLOWED_EMAILS (comma-separated) closes sign-up to everyone else, for a private server.
 // People who already have an account can still sign in.
-const ALLOWED = String(process.env.CUTLIST_ALLOWED_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+// (Admins edit the list in /admin; it starts from CUTLIST_ALLOWED_EMAILS.)
 function mayJoin(email) {
-  if (ALLOWED.length && !ALLOWED.includes(email)) throw bad('Sign-up is closed on this server', 403);
+  const allowed = allowedEmails();
+  if (allowed.length && !allowed.includes(email)) throw bad('Sign-up is closed on this server', 403);
 }
 
 export async function signUp({ email, password, name }) {
@@ -300,6 +342,10 @@ export function renameWorkspace(user, wsId, name) {
 /** Delete the account, and every workspace it alone owns, files and all. */
 export async function deleteAccount(user, { password }) {
   if (user.password_hash && !(await checkPassword(String(password ?? ''), user.password_hash))) throw bad('The password is wrong', 401);
+  return removeUser(user);
+}
+
+function removeUser(user) {
   const owned = adb.prepare(`
     SELECT m.workspace_id AS id FROM memberships m WHERE m.user_id = ? AND m.role = 'owner'
       AND NOT EXISTS (SELECT 1 FROM memberships o WHERE o.workspace_id = m.workspace_id AND o.user_id != m.user_id AND o.role = 'owner')`).all(user.id);
@@ -388,11 +434,11 @@ export async function googleCallback(url) {
 
 // ---------- hosted AI allowance ----------
 
-export const AI_DAILY = Number(process.env.CUTLIST_AI_DAILY_MESSAGES) || 40;
 const today = () => new Date().toISOString().slice(0, 10);
 export const aiUsedToday = (userId) => adb.prepare('SELECT messages, tokens FROM ai_usage WHERE user_id = ? AND day = ?').get(userId, today()) ?? { messages: 0, tokens: 0 };
 export function takeAiMessage(userId) {
-  if (aiUsedToday(userId).messages >= AI_DAILY) throw bad(`You've used today's ${AI_DAILY} assistant messages. It resets at midnight UTC.`, 429);
+  const daily = aiDaily();
+  if (aiUsedToday(userId).messages >= daily) throw bad(`You've used today's ${daily} assistant messages. It resets at midnight UTC.`, 429);
   adb.prepare('INSERT INTO ai_usage (user_id, day, messages) VALUES (?, ?, 1) ON CONFLICT(user_id, day) DO UPDATE SET messages = messages + 1').run(userId, today());
 }
 export function addAiTokens(userId, n) {
@@ -401,3 +447,52 @@ export function addAiTokens(userId, n) {
 }
 
 export { userRow };
+
+// ---------- users, for admins ----------
+
+const adminView = (u) => ({
+  ...publicUser(u), admin_from_env: adminFromEnv(u), created_at: u.created_at, last_login_at: u.last_login_at,
+  workspaces: workspacesOf(u.id).map((w) => w.name),
+});
+
+export const listUsers = () => adb.prepare('SELECT * FROM users ORDER BY created_at, id').all().map(adminView);
+
+const userOr404 = (id) => userRow.get(Number(id)) ?? (() => { throw bad('That user no longer exists', 404); })();
+const adminCount = () => adb.prepare('SELECT * FROM users').all().filter(isAdmin).length;
+
+/** An admin adds someone: confirmed already, with a password the admin gives them, and a workspace. */
+export async function adminCreateUser({ email, name, password, is_admin }) {
+  const e = validEmail(email);
+  if (byEmail.get(e)) throw bad('There is already an account with this email', 409);
+  const nm = String(name ?? '').trim().slice(0, 80);
+  const hash = await hashPassword(validPassword(password));
+  const id = Number(adb.prepare("INSERT INTO users (email, name, password_hash, email_verified_at, is_admin) VALUES (?, ?, ?, datetime('now'), ?)")
+    .run(e, nm, hash, is_admin ? 1 : 0).lastInsertRowid);
+  createWorkspace(id, nm ? `${nm}'s channel` : 'My channel');
+  return adminView(userRow.get(id));
+}
+
+export async function adminUpdateUser(id, body, actor) {
+  const u = userOr404(id);
+  const email = body.email !== undefined ? validEmail(body.email) : u.email;
+  if (email !== u.email && byEmail.get(email)) throw bad('There is already an account with this email', 409);
+  const name = body.name !== undefined ? String(body.name).trim().slice(0, 80) : u.name;
+  let admin = body.is_admin !== undefined ? (body.is_admin ? 1 : 0) : u.is_admin;
+  if (!admin && isAdmin(u) && !adminFromEnv(u)) {
+    if (u.id === actor.id) throw bad("You can't remove your own admin rights");
+    if (adminCount() <= 1) throw bad('Keep at least one admin');
+  }
+  adb.prepare('UPDATE users SET email = ?, name = ?, is_admin = ? WHERE id = ?').run(email, name, admin, u.id);
+  if (body.password) {
+    adb.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(validPassword(body.password)), u.id);
+    if (u.id !== actor.id) endSessions(u.id); // signed out everywhere with the old password
+  }
+  return adminView(userRow.get(u.id));
+}
+
+export function adminDeleteUser(id, actor) {
+  const u = userOr404(id);
+  if (u.id === actor.id) throw bad("You can't delete your own account here. Use Settings → Account.");
+  if (isAdmin(u) && adminCount() <= 1) throw bad('Keep at least one admin');
+  return removeUser(u);
+}

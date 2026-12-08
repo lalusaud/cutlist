@@ -539,6 +539,8 @@ async function handle(req, res, url) {
   }
 }
 
+if (hosted) await hosted.startLibrary();
+
 createServer((req, res) => {
   const url = new URL(req.url, 'http://cutlist.local');
   return hosted ? hosted.handleHosted(req, res, url, handle) : handle(req, res, url);
