@@ -1611,3 +1611,8 @@ body.hosted:has(#verify-banner) .assist-page { height: calc(100vh - 86px); }
 .btn.danger-btn:hover { color: #dc2626; border-color: color-mix(in srgb, #dc2626 40%, var(--line)); background: color-mix(in srgb, #dc2626 6%, var(--panel)); }
 @media (hover: none) { .chat-acts { opacity: 1; } }
 @media (max-width: 860px) { #chat-list a { padding-right: 10px; } .chat-acts { display: none; } .assist-archived-link { flex: none; } .assist-chat-head .btn { padding: 0 8px; } }
+
+/* Copy for AI: the fallback box */
+.copy-ai-dialog { width: min(760px, 92vw); }
+.copy-ai-dialog textarea { width: 100%; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.copy-ai-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }

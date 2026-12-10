@@ -707,6 +707,7 @@ function videoHead(v) {
     </div>
     <div class="head-actions">
       ${folder ? `<button class="btn ghost" data-open-folder="${v.id}">${icon('folder')}Open folder</button>` : ''}
+      <button class="btn ghost" data-copy-ai="${v.id}" title="Copy the brief, style and editing checklist as instructions for another AI">${icon('sparkles')}Copy for AI</button>
       <button class="btn ghost" data-edit-video="${v.id}">${icon('edit')}Edit</button>
       <div class="vmenu-wrap">
         <button type="button" class="btn ghost vd-more" data-row-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions">${icon('more')}</button>
@@ -719,6 +720,49 @@ function videoHead(v) {
       </div>
     </div>
   </header>`;
+}
+
+// Copy for AI: the video as Markdown instructions for an AI outside Cutlist. The clipboard is
+// written from the click itself (Safari refuses a write that only starts after a fetch); if it
+// still fails, the text opens in a box to copy by hand.
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-copy-ai]');
+  if (!btn) return;
+  const text = api(`/videos/${btn.dataset.copyAi}/ai-brief`).then((r) => r.text);
+  try {
+    if (window.ClipboardItem && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+    } else {
+      await navigator.clipboard.writeText(await text);
+    }
+    toast('Copied. Paste it into the AI you edit with.');
+  } catch {
+    try { showCopyBox(await text); } catch (err) { toast(err.message, 'err'); }
+  }
+});
+
+function showCopyBox(text) {
+  let dlg = $('#copy-ai-dialog');
+  if (!dlg) {
+    document.body.insertAdjacentHTML('beforeend', `<dialog id="copy-ai-dialog" class="copy-ai-dialog">
+      <form method="dialog"><h2>Instructions for your AI</h2>
+        <p class="muted small">This browser blocked copying straight away. Press Copy, or select the text and press ⌘C.</p>
+        <textarea readonly rows="18" aria-label="Instructions for your AI"></textarea>
+        <div class="dialog-actions"><button type="button" class="btn ghost" data-copy-box>${icon('check')}Copy</button><button class="btn primary">Done</button></div></form></dialog>`);
+    dlg = $('#copy-ai-dialog');
+    // The older copy command still works from a click where the clipboard API is blocked.
+    dlg.querySelector('[data-copy-box]').addEventListener('click', () => {
+      const a = dlg.querySelector('textarea');
+      a.focus(); a.select();
+      toast(document.execCommand('copy') ? 'Copied. Paste it into the AI you edit with.' : 'Select the text and press ⌘C', 'ok');
+    });
+  }
+  const area = dlg.querySelector('textarea');
+  area.value = text;
+  dlg.showModal();
+  area.focus();
+  area.setSelectionRange(0, 0);
+  area.scrollTop = 0;
 }
 
 // Each stage as a bar filled by its checklist, then the one thing to do next.

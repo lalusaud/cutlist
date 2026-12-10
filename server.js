@@ -15,7 +15,8 @@ import {
 } from './planning.js';
 import { parseParentId, setParent, linkFields, shortsFor, videosNeedingShorts } from './shorts.js';
 import { parseYouTubeId, setYouTubeId, youtubeFields, registerYouTubeRoutes, handleCallback, startYouTubeSync, queueThumbnail, serveThumbnail } from './youtube.js';
-import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes } from './schedule.js';
+import { isShort, parsePublishDate, localToday, scheduleSummary, registerScheduleRoutes, getSettings } from './schedule.js';
+import { editingBrief } from './handoff.js';
 import { parseStrategies, setStrategies, strategyFields, scopeFor, registerStrategyRoutes } from './strategies.js';
 import { getMetrics, videoHasNumbers, resultsCondition, videosNeedingResults, registerMetricsRoutes } from './metrics.js';
 import { syncPromo, getPromoTasks, promoProgress, registerPromotionRoutes } from './promotion.js';
@@ -214,6 +215,13 @@ route('GET', '/api/videos', (req, _p, url) => {
 
 // :id here may also be the video's slug, current or old
 route('GET', '/api/videos/:id', (_r, { id }) => getVideo(findVideoId(decodeURIComponent(id)) ?? 0));
+// The video as instructions for an AI outside Cutlist (copied from the video's page).
+route('GET', '/api/videos/:id/ai-brief', (_r, { id }) => {
+  const v = getVideo(findVideoId(decodeURIComponent(id)) ?? 0);
+  const files = Object.fromEntries(db.prepare('SELECT id, json_file FROM styles').all().map((r) => [r.id, r.json_file]));
+  const themes = Object.fromEntries(v.styles.map((st) => [st.id, files[st.id] ? readTheme(files[st.id]) : null]));
+  return { text: editingBrief(v, { themes, target: getSettings().shorts_per_video }) };
+});
 
 route('POST', '/api/videos', async (req) => {
   const v = validateVideo(await readJson(req));
