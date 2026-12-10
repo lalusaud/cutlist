@@ -1435,8 +1435,8 @@ body { transition: grid-template-columns .2s var(--ease); }
   .side-collapsed .brand .side-toggle .i { transform: scaleX(-1); }
   .side-collapsed .brand-name, .side-collapsed .nav-label, .side-collapsed .profile-text, .side-collapsed .profile-chev { display: none; }
   .side-collapsed .brand .side-toggle { margin: 0; }
-  .side-collapsed nav a { justify-content: center; padding: 9px 0; }
-  .side-collapsed nav a.active::before { left: -10px; }
+  .side-collapsed .sidebar nav a { justify-content: center; padding: 9px 0; }
+  .side-collapsed .sidebar nav a.active::before { left: -10px; }
   .side-collapsed .nav-badge { position: absolute; top: 2px; right: 6px; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
   .side-collapsed .profile-btn { justify-content: center; padding: 6px 0; }
   .side-collapsed .profile-menu { right: auto; width: 230px; }
