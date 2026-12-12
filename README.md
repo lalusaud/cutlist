@@ -43,16 +43,6 @@ Everything lives in `data/`:
 
 Back up the whole `data/` folder, ideally with the app stopped. Set `CUTLIST_DB` to keep the database somewhere else.
 
-## Start at login
-
-`~/Library/LaunchAgents/local.cutlist.plist` starts Cutlist when you log in and restarts it if it crashes, so reminders keep firing. Output goes to `data/cutlist.log`.
-
-```bash
-launchctl kickstart -k gui/$(id -u)/local.cutlist    # restart after changing the code
-launchctl bootout gui/$(id -u)/local.cutlist         # stop it until next login
-rm ~/Library/LaunchAgents/local.cutlist.plist        # then it won't start at login any more
-```
-
 ## Connecting YouTube
 
 Cutlist reads your analytics through your own Google Cloud project, so no one else's app is in between:
