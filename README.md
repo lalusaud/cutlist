@@ -165,3 +165,7 @@ On the Spark, run `docker compose stop cutlist` before the copy and `docker comp
 ## Addresses
 
 Pages have plain addresses, like `/videos/my-video` or `/videos?status=Published`. Old links with `#/` (bookmarks, saved chats) are rewritten when they open.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
