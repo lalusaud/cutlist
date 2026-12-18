@@ -6,7 +6,7 @@ Local app for planning and tracking the channel's video projects, from idea to p
 |---|---|
 | ![Dashboard: pipeline, what's up next, what's due and the next 14 days](screenshots/dashboard.png) | ![Videos: the pipeline grouped by stage, with filters and progress](screenshots/videos.png) |
 | ![A video's page: stage track, results and checklist](screenshots/video-detail.png) | ![Calendar: the month view with scheduled and overdue videos](screenshots/calendar.png) |
-| ![Analytics: what the logged numbers say about strategies, styles and tags](screenshots/analytics.png) | |
+| ![Analytics: what the logged numbers say about strategies, styles and tags](screenshots/analytics.png) | ![Assistant: a chat that sees the page you are on and acts through Cutlist's own API](screenshots/assistant.png) |
 
 - **Dashboard**: totals, the next 14 days against your posting goal, videos that need Shorts, published videos whose numbers were never logged, what's up next, the pipeline by stage, and videos by tag and style.
 - **Strategies**: why a video is made and who it's for (Wide reach, Search / evergreen, Niche target, Perspective shift and more). Each video picks a main strategy and an optional second one. Their questions scope the video, and their steps are added to its checklist.
