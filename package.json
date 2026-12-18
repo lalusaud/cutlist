@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Plan and track video projects from idea to publish",
   "type": "module",
-  "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
