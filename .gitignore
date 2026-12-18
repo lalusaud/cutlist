@@ -1,5 +1,6 @@
 node_modules/
 .DS_Store
+.claude/
 
 # Local data stays on this Mac, except the styles and their preview videos
 data/*
