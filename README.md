@@ -91,9 +91,9 @@ CUTLIST_MODE=hosted CUTLIST_DATA=./data-hosted PORT=4400 CUTLIST_PUBLIC_URL=http
 
 Before inviting the public: Google must verify the OAuth client (YouTube's analytics scope is "sensitive"), and the app needs a privacy policy and terms that meet the YouTube API Services policies.
 
-## Addresses
+## Contributing
 
-Pages have plain addresses, like `/videos/my-video` or `/videos?status=Published`. Old links with `#/` (bookmarks, saved chats) are rewritten when they open.
+Issues and pull requests are welcome. There's nothing to install — the app uses only Node's built-ins. Run `npm test` and `npm run check` before opening a pull request.
 
 ## License
 
