@@ -1,5 +1,5 @@
 # Cutlist on the DGX Spark: the app, and Caddy in front for HTTPS on your network.
-# Settings come from .env (copy .env.example). See "Deploying on the DGX Spark" in README.md.
+# Settings come from .env (copy .env.example).
 services:
   cutlist:
     build: .
